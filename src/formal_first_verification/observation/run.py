@@ -131,25 +131,36 @@ def _gpu_process_ids() -> set[int]:
     return {int(line) for line in listed.split() if line.isdigit()}
 
 
-def _run_and_monitor(command: list[str], environment: dict) -> dict:
-    """実験のプロセスを起動し、終わるまで、プロセスの数、スレッドの数、メモリ使用量、GPU を使うプロセスの数を測る。"""
-    process = subprocess.Popen(command, env=environment)
+def _run_and_monitor(command: list[str], environment: dict, watched: list[Path], code_paths: list[str]) -> dict:
+    """実験のプロセスを、見張り役（OS の観測）の下で起動し、終わるまで、プロセスの数、スレッドの数、メモリ使用量、GPU を使うプロセスの数を測る。
+
+    watched のファイルへの書き込みは、見張り役が、observed_writes.json に記録する。"""
+    writes, process_id_file, environment_file = (RUN_OUTPUT / name for name in ("observed_writes.json", "process_id", "environment.tmp.json"))
+    environment_file.write_text(json.dumps(environment))
+    observer = subprocess.Popen([sys.executable, "-m", "formal_first_verification.observation.os_trace", "--output", str(writes),
+                                 "--process-id-file", str(process_id_file), "--environment-file", str(environment_file),
+                                 *[argument for path in watched for argument in ("--watch", str(path))],
+                                 *[argument for path in code_paths for argument in ("--code", path)], "--", *command])
+    while not (process_id_file.exists() and process_id_file.read_text()):
+        if observer.poll() is not None:
+            sys.exit("見張り役（OS の観測）が、起動できなかった")
+        time.sleep(0.001)
+    experiment = int(process_id_file.read_text())
     peak = {"peakMemoryMebibytes": 0, "peakThreadCount": 0, "peakProcessCount": 0, "peakGpuProcessCount": 0}
-    while True:
-        finished, status, usage = os.wait4(process.pid, os.WNOHANG)
-        if finished:
-            break
-        statuses = [status for status in map(_status, _process_tree(process.pid)) if "Threads" in status]
+    while observer.poll() is None:
+        statuses = [status for status in map(_status, _process_tree(experiment)) if "Threads" in status]
         memory = max((int(status.get("VmRSS", "0 kB").split()[0]) for status in statuses), default=0)
         peak["peakMemoryMebibytes"] = max(peak["peakMemoryMebibytes"], math.ceil(memory / 1024))
         peak["peakThreadCount"] = max(peak["peakThreadCount"], sum(int(status["Threads"]) for status in statuses))
         peak["peakProcessCount"] = max(peak["peakProcessCount"], len(statuses))
-        peak["peakGpuProcessCount"] = max(peak["peakGpuProcessCount"], len(_gpu_process_ids() & set(_process_tree(process.pid))))
+        peak["peakGpuProcessCount"] = max(peak["peakGpuProcessCount"], len(_gpu_process_ids() & set(_process_tree(experiment))))
         time.sleep(0.01)
-    if status != 0:
+    process_id_file.unlink()
+    environment_file.unlink()
+    if observer.returncode != 0:
         sys.exit(f"実験のコマンドが失敗した: {command}")
-    # ru_maxrss は KiB。終了時に OS が報告する、実験のプロセスの最大のメモリ使用量
-    return {"final": {"maxMemoryMebibytes": math.ceil(usage.ru_maxrss / 1024)}, "sampled": peak}
+    # 終了時に OS が報告する、実験のプロセスの最大のメモリ使用量（KiB）。見張り役が、受け取って記録している
+    return {"final": {"maxMemoryMebibytes": math.ceil(json.loads(writes.read_text())["maxMemoryKibibytes"] / 1024)}, "sampled": peak}
 
 
 def execute(mode: str) -> None:
@@ -168,7 +179,9 @@ def execute(mode: str) -> None:
     module_paths = [str(INSIDE.resolve())] + [str(Path(path).resolve()) for path in config["module_paths"]]
     observing = {"PYTHONPATH": os.pathsep.join(module_paths), "OBSERVED_FUNCTIONS": json.dumps(config["observed_functions"]),
                  "OBSERVED_CALLS_PATH": str(calls.resolve()), "OBSERVED_CODE_PATHS": json.dumps(module_paths[1:])}
-    usage = _run_and_monitor(config["command"], os.environ | variables | observing)
+    # artifact に入れるファイル（実験の出力と、プロセスの中の記録）への書き込みは、OS の観測で見る
+    watched = [Path(path).resolve() for path in config["outputs"]] + [calls.resolve()]
+    usage = _run_and_monitor(config["command"], os.environ | variables | observing, watched, module_paths)
     if not calls.exists():
         sys.exit("関数の呼び出しの記録が書かれていない")
     _write("usage.json", usage | {"configured": parallelism})

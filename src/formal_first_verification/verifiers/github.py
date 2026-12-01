@@ -20,6 +20,7 @@ ARTIFACT = "run-output"
 OUTPUT_PATH = "outputs/results/metrics.json"
 OBSERVED_CALLS_PATH = "observed_calls.json"
 PREPARED_PATH = "prepared.json"
+OBSERVED_WRITES_PATH = "observed_writes.json"
 SCHEMA_PATH = "formal/claims.json"
 
 
@@ -197,7 +198,15 @@ def observed_common_row_count(repository: str, mode: str, variable: str, first: 
     return len(rows[0] & rows[1])
 
 
+def observed_writers(repository: str, mode: str, variable: str, path: str) -> list[str]:
+    """そのファイルに、書く操作（開く、書く、切り詰める、名前を変える、消す）をした関数。重なりを除いて、名前の順。
+
+    OS の観測の記録から読む。書いた関数が読めなかった操作は、"(不明)" とする。"""
+    events = json.loads(_read(repository, mode, OBSERVED_WRITES_PATH))["events"]
+    return sorted({event["writer"] or "(不明)" for event in events if event["path"] == path})
+
+
 QUERIES = {"GitHub": {f.__name__: f for f in (
     artifact_digest, declaration_checksum, experiment_output, artifact_json, prepared_dataset, file_array_checksums, observed_call, observed_model,
     observed_value, observed_values, observed_array_key, observed_fields, observed_names, observed_epochs_using_all_rows,
-    observed_common_row_count)}}
+    observed_common_row_count, observed_writers)}}

@@ -5,7 +5,7 @@
 相手のプログラムには、何も入れない。スレッドと、子プロセスも追う。x86_64 と aarch64 で動く。
 
 使い方: python -m formal_first_verification.observation.os_trace --output <記録> --process-id-file <ファイル>
-          --watch <見るファイル> ... --code <実験コードの置き場> ... -- <実験のコマンド>
+          [--environment-file <実験に渡す環境変数>] --watch <見るファイル> ... --code <実験コードの置き場> ... -- <実験のコマンド>
 """
 import argparse
 import ctypes
@@ -90,12 +90,12 @@ def python_stack(thread: int) -> list[dict]:
     return stacks.get(thread) or (next(iter(stacks.values())) if len(stacks) == 1 else [])
 
 
-def trace(command: list[str], watched: set[str], code_paths: list[str], process_id_file: Path) -> dict:
+def trace(command: list[str], environment: dict, watched: set[str], code_paths: list[str], process_id_file: Path) -> dict:
     root = os.fork()
     if root == 0:
         libc.prctl(PR_SET_PTRACER, ANY_PROCESS, 0, 0, 0)  # メモリを読む道具（兄弟のプロセス）に、読むことを許す
         libc.ptrace(PTRACE_TRACEME, 0, None, None)
-        os.execvp(command[0], command)
+        os.execvpe(command[0], command, environment)
     process_id_file.write_text(str(root))
     os.waitpid(root, 0)
     libc.ptrace(PTRACE_SETOPTIONS, root, None, ctypes.c_void_p(OPTIONS))
@@ -163,11 +163,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--process-id-file", type=Path, required=True)
+    parser.add_argument("--environment-file", type=Path, help="実験のプロセスに渡す環境変数（JSON）。無ければ、見張り役と同じ")
     parser.add_argument("--watch", action="append", required=True)
     parser.add_argument("--code", action="append", required=True)
     parser.add_argument("command", nargs="+")
     arguments = parser.parse_args()
-    traced = trace(arguments.command, {os.path.realpath(path) for path in arguments.watch},
+    environment = json.loads(arguments.environment_file.read_text()) if arguments.environment_file else dict(os.environ)
+    traced = trace(arguments.command, environment, {os.path.realpath(path) for path in arguments.watch},
                    [os.path.realpath(path) + os.sep for path in arguments.code], arguments.process_id_file)
     arguments.output.write_text(json.dumps(traced, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     sys.exit(traced["exitStatus"])
