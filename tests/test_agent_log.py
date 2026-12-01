@@ -174,6 +174,24 @@ def test_rewriting_the_local_log_after_it_was_pushed_does_not_match(tmp_path):
     assert agent_log.check(logs, values, [], set())["mismatchedAnchorCount"] == 1
 
 
+def test_a_hidden_string_is_not_pushed_and_makes_the_later_anchors_mismatch(tmp_path):
+    """手元のファイルに書いた文字は、伏せてから足す。値は、伏せる前のログのものなので、伏せた行より後ろは、合わなくなる。"""
+    remote, project = make_project(tmp_path)
+    home = tmp_path / "home"
+    (home / ".config" / "formal-first-verification").mkdir(parents=True)
+    (home / ".config" / "formal-first-verification" / "hidden.txt").write_text("someone@example.org\n")
+    transcript = tmp_path / "session.jsonl"
+    lines = log("mail someone@example.org now")
+    for tool, written in [("t1", lines[:1]), ("t2", lines[:3]), (None, lines)]:
+        transcript.write_bytes(b"".join(written))
+        run_hook({"session_id": "s", "transcript_path": str(transcript), "hook_event_name": "PreToolUse" if tool else "Stop", "tool_use_id": tool}, project, home)
+    logs, values = agent_log.read_branch(remote, "agent-log")
+    pushed_text = b"".join(logs["session.jsonl"])
+    assert b"someone@example.org" not in pushed_text and b"mail [hidden] now" in pushed_text
+    # 1 行目までの値は合う。伏せた 2 行目を含む値（3 行、4 行）は、合わない
+    assert [anchor["lineCount"] for anchor in agent_log.mismatched_anchors(logs, values)] == [3, 4]
+
+
 def test_hooks_running_at_the_same_time_all_push(tmp_path):
     """道具の呼び出しが並んで走ると、hook も並んで走る。どの値も、足される。"""
     remote, project = make_project(tmp_path)

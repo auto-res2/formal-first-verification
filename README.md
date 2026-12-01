@@ -43,6 +43,8 @@ agent の実行環境の設定（実験リポジトリの `.claude/settings.json
 
 検証（問い合わせ `agent_log_check`）は、ブランチに積み上がったログを読む。積み上がった行から計算し直したハッシュチェーンの値を、commit の文の値と比べる。ブランチの書き換えと削除、足された時刻は、GitHub の操作の記録から取る。ログを、別に提出する手順は、無い。
 
+GitHub に出したくない文字（メールアドレスなど）は、手元のファイル `~/.config/formal-first-verification/hidden.txt` に、1 行に 1 つ書いておく。hook は、その文字を `[hidden]` に伏せてから足す。ハッシュチェーンの値は、伏せる前のログから取るので、伏せた行より後ろの値は、足したログと合わなくなる。検証は、「agent のログは改変されていない」を偽にする。
+
 ```sh
 python -m formal_first_verification.observation.agent_log_hook   # hook の入力は、標準入力の JSON。プロジェクトは、環境変数 CLAUDE_PROJECT_DIR
 ```

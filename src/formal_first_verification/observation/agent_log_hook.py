@@ -4,6 +4,8 @@ agent の実行環境の設定から呼ばれる（hook の入力は、標準入
 足す先は、agent が動いているプロジェクト（環境変数 CLAUDE_PROJECT_DIR）の、origin のリポジトリの、ブランチ agent-log。
 1 回に、commit を 1 つ足す。commit のファイルは、前回から増えたログの行（生ログ）。commit の文は、道具の番号と、ログごとの行数とハッシュチェーンの値。
 ハッシュチェーンは、ログの 1 行ごとに、前の値と合わせて、ハッシュ値を取ったもの。足した後で、ログを書き換えると、値が合わなくなる。
+GitHub に出さない文字（メールアドレスなど）は、手元のファイル（~/.config/formal-first-verification/hidden.txt。1 行に 1 つ）に書いておくと、伏せてから足す。
+ハッシュチェーンの値は、伏せる前のログから取る。なので、伏せた行より後ろの値は、足したログと合わなくなり、検証は「改変されていない」を偽にする。
 
 使い方: python -m formal_first_verification.observation.agent_log_hook
 """
@@ -45,6 +47,18 @@ def complete_lines(transcript: Path) -> list[bytes]:
         return [line for line in lines if line.endswith(b"\n")]
 
 
+def hidden_strings() -> list[bytes]:
+    """GitHub に出さない文字。手元のファイルから読む（リポジトリには置かない）。"""
+    listed = Path.home() / ".config" / "formal-first-verification" / "hidden.txt"
+    return [line.encode() for line in listed.read_text(encoding="utf-8").splitlines() if line] if listed.exists() else []
+
+
+def hide(line: bytes, hidden: list[bytes]) -> bytes:
+    for text in hidden:
+        line = line.replace(text, b"[hidden]")
+    return line
+
+
 def read_logs(event: dict) -> dict[str, list[bytes]]:
     """hook の入力から、足すログを決めて、行を読む。subagent の中の呼び出しなら、その subagent のログも読む。"""
     main = Path(event["transcript_path"])
@@ -67,6 +81,7 @@ def push(remote: str, branch: str, message: str, logs: dict[str, list[bytes]]) -
     clone = _place(remote) / "clone"
     clone.mkdir(parents=True, exist_ok=True)
     git = lambda *arguments: subprocess.run(["git", "-C", str(clone), *arguments], check=True, capture_output=True, text=True)
+    hidden = hidden_strings()
     # 道具の呼び出しが並んで走ると、hook も並んで走る。1 つずつ足す
     with (clone.parent / "lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -81,7 +96,7 @@ def push(remote: str, branch: str, message: str, logs: dict[str, list[bytes]]) -
             pushed = max((int(path.stem.split("-")[1]) for path in directory.glob("*.jsonl")), default=0)
             if len(lines) > pushed:
                 directory.mkdir(parents=True, exist_ok=True)
-                (directory / f"{pushed + 1:08d}-{len(lines):08d}.jsonl").write_bytes(b"".join(lines[pushed:]))
+                (directory / f"{pushed + 1:08d}-{len(lines):08d}.jsonl").write_bytes(b"".join(hide(line, hidden) for line in lines[pushed:]))
                 git("add", str(directory))
         git("-c", "user.name=agent-log-hook", "-c", "user.email=agent-log-hook@users.noreply.github.com", "commit", "--quiet", "--allow-empty", "-m", message)
         git("push", "--quiet", "origin", f"HEAD:{branch}")
