@@ -51,6 +51,28 @@ def write_spec(record: dict) -> None:
                                     + "\n\n".join(blocks) + "\n\nend Spec\n", encoding="utf-8")
 
 
+def library_names(record: dict) -> list[str]:
+    """仕様 S が、名前で指しているライブラリの部品（`axiom Library.<ライブラリでの名前>`）。"""
+    text = "\n".join([record["specification_preamble"]] + [specification["lean"] for specification in record["specifications"]])
+    return sorted(set(re.findall(r"^axiom Library\.([\w.]+)", text, re.M)))
+
+
+def write_specifications(record: dict, check_lines: list[str] = ()) -> Path:
+    """仕様 S を、Specifications.lean に書き出す。テンプレート、研究ごとの宣言（ライブラリの部品、型）、対象ごとの仕様の順に並べる。
+
+    check_lines があれば、検査の命令と、その呼び出しを、後ろに付ける。"""
+    here = Path(__file__).parent
+    blocks = [(here / "specification_template.lean").read_text(encoding="utf-8").strip(), record["specification_preamble"].strip()]
+    blocks += [f"/-! {specification['id']} の仕様: {specification['explanation']} -/\n{specification['lean'].strip()}" for specification in record["specifications"]]
+    text = ("import Mathlib\n/-! claims.json から生成する。手で編集しない。 -/\n\nnamespace Specifications\n\nnoncomputable section\n\n"
+            + "\n\n".join(blocks) + "\n\nend\n\nend Specifications\n")
+    if check_lines:
+        text += "\n" + (here / "specification_check.lean").read_text(encoding="utf-8").strip() + "\n\n" + "\n".join(check_lines) + "\n"
+    path = LEAN / "Specifications.lean"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
 def load_schema() -> dict:
     """スキーマの宣言の部分（検証の結果を除いたもの）。命題の引数を読み足す。"""
     record = json.loads(SCHEMA.read_text(encoding="utf-8"))

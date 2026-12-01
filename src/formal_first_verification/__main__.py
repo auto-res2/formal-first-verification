@@ -22,7 +22,9 @@ def write_schema(record: dict) -> None:
 
 
 def lean() -> None:
-    claims.write_spec(claims.load_schema())
+    record = claims.load_schema()
+    claims.write_spec(record)
+    claims.write_specifications(record)
 
 
 def verify(mode: str) -> None:

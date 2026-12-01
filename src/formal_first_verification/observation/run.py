@@ -18,6 +18,7 @@ import urllib.request
 from pathlib import Path
 
 from .. import npz
+from ..schema import claims
 
 # 実験リポジトリの formal/。命令は、リポジトリの一番上で動かす
 FORMAL = Path("formal")
@@ -43,6 +44,12 @@ def run(mode: str) -> None:
     head = subprocess.run(["git", "-C", str(EXECUTION), "describe", "--always", "--abbrev=40", "--dirty", "--exclude", "*"],
                           check=True, capture_output=True, text=True).stdout.strip()
     _write("repository_commit.json", {"commit": head})
+    # 仕様 S が名前で指すライブラリの部品が、実験の環境にあるかは、実験の Python で調べる
+    record = json.loads(SCHEMA.read_text(encoding="utf-8"))
+    python = json.loads((EXECUTION / FORMAL / "execution.json").read_text(encoding="utf-8"))["command"][0]
+    found = subprocess.run([python, str(Path(__file__).parent / "library_names.py"), json.dumps(claims.library_names(record))],
+                           cwd=EXECUTION, check=True, capture_output=True, text=True).stdout
+    _write("library_names.json", json.loads(found))
 
 
 def _write(name: str, value) -> None:
