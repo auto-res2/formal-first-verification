@@ -2,6 +2,7 @@
 
 入出力の検証（機械的）: 決めた入力で、仕様 S の振る舞いを Lean で動かし、実験コードの出力（実験の実行のときに記録したもの）と比べる。
 LLM as a judge（意味）: 仕様 S と、実験コードのソースを、LLM に渡して、同じことをしているかを判定させる。判定は、機械的検証とは別の枠で残す。
+LLM は、Vercel の AI Gateway（鍵は VERCEL_AI_GATEWAY_API_KEY）か、RIKYU（名前を「rikyu/<名前>」と書く。鍵は RIKYU_API_KEY）で呼ぶ。
 """
 import ast
 import hashlib
@@ -22,6 +23,8 @@ from . import github
 MAPPING_OUTPUTS_PATH = "mapping_outputs.json"
 GATEWAY = "https://ai-gateway.vercel.sh/v1/chat/completions"
 GATEWAY_KEY = "VERCEL_AI_GATEWAY_API_KEY"
+# LLM の名前の頭で、呼ぶ先を決める。「rikyu/<名前>」は RIKYU、それ以外は Vercel の AI Gateway
+RIKYU_PREFIX, RIKYU, RIKYU_KEY = "rikyu/", "https://api.rikyu.r-ccs.riken.jp/v1/chat/completions", "RIKYU_API_KEY"
 INSTRUCTION = """You are checking whether experiment code is written as its formal specification says.
 
 The specification is written in Lean 4. It has a configuration (library parts and setting values), an input, an output, ranges, and a behavior.
@@ -83,12 +86,13 @@ def code_source(text: str, name: str) -> str:
 
 
 def ask(model: str, specification_text: str, code_text: str) -> dict:
-    """LLM に、仕様 S と実験コードを渡して、判定を取る。Vercel の AI Gateway 経由で呼ぶ。"""
+    """LLM に、仕様 S と実験コードを渡して、判定を取る。"""
     question = f"Specification (Lean 4):\n\n{specification_text}\n\nExperiment code (Python):\n\n{code_text}"
-    request = urllib.request.Request(GATEWAY, method="POST", headers={
-        "Authorization": f"Bearer {os.environ[GATEWAY_KEY]}", "Content-Type": "application/json"}, data=json.dumps({
-            "model": model, "messages": [{"role": "system", "content": INSTRUCTION}, {"role": "user", "content": question}]}).encode())
-    with urllib.request.urlopen(request, timeout=300) as response:
+    address, key, name = (RIKYU, RIKYU_KEY, model.removeprefix(RIKYU_PREFIX)) if model.startswith(RIKYU_PREFIX) else (GATEWAY, GATEWAY_KEY, model)
+    request = urllib.request.Request(address, method="POST", headers={
+        "Authorization": f"Bearer {os.environ[key]}", "Content-Type": "application/json"}, data=json.dumps({
+            "model": name, "messages": [{"role": "system", "content": INSTRUCTION}, {"role": "user", "content": question}]}).encode())
+    with urllib.request.urlopen(request, timeout=600) as response:
         answer = json.load(response)["choices"][0]["message"]["content"]
     judgement = json.loads(re.search(r"\{.*\}", answer, re.S).group(0))
     return {"same": bool(judgement["same"]), "differences": [str(difference) for difference in judgement["differences"]], "model": model,
