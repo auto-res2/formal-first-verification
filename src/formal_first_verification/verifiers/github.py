@@ -56,12 +56,21 @@ def _artifact_record(repository: str, run: int) -> dict:
 
 
 @functools.cache
+def _archive(repository: str, run: int) -> bytes:
+    """その run の artifact を、GitHub から取得したもの（zip）。"""
+    return subprocess.run(["gh", "api", f"repos/{repository}/actions/artifacts/{_artifact_record(repository, run)['id']}/zip"],
+                          check=True, capture_output=True).stdout
+
+
+def _digest(archive: bytes) -> str:
+    return "sha256:" + hashlib.sha256(archive).hexdigest()
+
+
+@functools.cache
 def _artifact(repository: str, run: int) -> zipfile.ZipFile:
     """artifact がその run のもので、中身が GitHub の記録した digest と一致することを確かめて開く。"""
-    recorded = _artifact_record(repository, run)
-    archive = subprocess.run(["gh", "api", f"repos/{repository}/actions/artifacts/{recorded['id']}/zip"],
-                             check=True, capture_output=True).stdout
-    if "sha256:" + hashlib.sha256(archive).hexdigest() != recorded["digest"]:
+    archive = _archive(repository, run)
+    if _digest(archive) != _artifact_record(repository, run)["digest"]:
         raise ValueError(f"artifact {ARTIFACT!r} の中身が、GitHub の記録した digest と一致しない")
     return zipfile.ZipFile(io.BytesIO(archive))
 
@@ -94,6 +103,11 @@ def _call(repository: str, mode: str, function: str, call: int | None = None) ->
 def artifact_digest(repository: str, mode: str, variable: str) -> dict:
     """値を読む artifact を指すもの。GitHub が記録した digest。"""
     return {"digest": _artifact_record(repository, _evidence_run(repository, mode)["id"])["digest"]}
+
+
+def downloaded_artifact_digest(repository: str, mode: str, variable: str) -> str:
+    """取得した artifact（zip）から計算した digest。GitHub が記録した digest（artifact_digest）と、Lean が比べる。"""
+    return _digest(_archive(repository, _evidence_run(repository, mode)["id"]))
 
 
 def _declaration_checksum(schema_text: str) -> str:
@@ -219,6 +233,6 @@ def agent_log_check(repository: str, mode: str, variable: str, locations: list[s
 
 
 QUERIES = {"GitHub": {f.__name__: f for f in (
-    artifact_digest, declaration_checksum, experiment_output, artifact_json, prepared_dataset, file_array_checksums, observed_call, observed_model,
+    artifact_digest, downloaded_artifact_digest, declaration_checksum, experiment_output, artifact_json, prepared_dataset, file_array_checksums, observed_call, observed_model,
     observed_value, observed_values, observed_array_key, observed_fields, observed_names, observed_epochs_using_all_rows,
     observed_common_row_count, observed_writers, agent_log_check)}}
