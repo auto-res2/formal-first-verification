@@ -1,7 +1,8 @@
 """写像の検証。対象 X の実験コードが、仕様 S のとおりに書かれているかを見る。
 
 入出力の検証（機械的）: 決めた入力で、仕様 S の振る舞いを Lean で動かし、実験コードの出力（実験の実行のときに記録したもの）と比べる。
-LLM as a judge（意味）: 仕様 S と、実験コードのソースを、LLM に渡して、同じことをしているかを判定させる。判定は、機械的検証とは別の枠で残す。
+LLM as a judge（意味）: 仕様 S と、宣言した呼び出し（関数の名前と引数）と、実験コードのソースを、LLM に渡して、同じことをしているかを判定させる。
+判定は、機械的検証とは別の枠で残す。宣言した引数が、実際に渡されたかは、ここでは見ない（宣言と、観測した呼び出しを比べる行が、別にある）。
 LLM は、Vercel の AI Gateway（鍵は VERCEL_AI_GATEWAY_API_KEY）か、RIKYU（名前を「rikyu/<名前>」と書く。鍵は RIKYU_API_KEY）で呼ぶ。
 """
 import ast
@@ -30,6 +31,11 @@ INSTRUCTION = """You are checking whether experiment code is written as its form
 The specification is written in Lean 4. It has a configuration (library parts and setting values), an input, an output, ranges, and a behavior.
 Declarations under `Library.` are parts of third-party libraries, named by their name in the library. Trust them; do not check their internals.
 The behavior says what is computed. Things the specification does not mention are not done.
+
+The declared call is also written in Lean 4. It gives the function the experiment calls and the arguments it passes (setting values).
+Read the code as called with those arguments. A value that the specification holds in its configuration may reach the code as one of
+those arguments; when the declared argument has that value, this is not a difference. Do not question whether the experiment really
+passes those arguments: that is verified separately.
 
 Judge whether the code does exactly what the behavior says, using the configuration as the behavior says.
 Report as a difference: anything the code computes that changes the result and is not in the specification, anything in the specification
@@ -85,9 +91,10 @@ def code_source(text: str, name: str) -> str:
     raise ValueError(f"ソースに、{name} が無い")
 
 
-def ask(model: str, specification_text: str, code_text: str) -> dict:
-    """LLM に、仕様 S と実験コードを渡して、判定を取る。"""
-    question = f"Specification (Lean 4):\n\n{specification_text}\n\nExperiment code (Python):\n\n{code_text}"
+def ask(model: str, specification_text: str, declaration_text: str, code_text: str) -> dict:
+    """LLM に、仕様 S と、宣言した呼び出しと、実験コードを渡して、判定を取る。"""
+    question = (f"Specification (Lean 4):\n\n{specification_text}\n\nDeclared call (Lean 4):\n\n{declaration_text}\n\n"
+                f"Experiment code (Python):\n\n{code_text}")
     address, key, name = (RIKYU, RIKYU_KEY, model.removeprefix(RIKYU_PREFIX)) if model.startswith(RIKYU_PREFIX) else (GATEWAY, GATEWAY_KEY, model)
     request = urllib.request.Request(address, method="POST", headers={
         "Authorization": f"Bearer {os.environ[key]}", "Content-Type": "application/json"}, data=json.dumps({
@@ -102,14 +109,15 @@ def ask(model: str, specification_text: str, code_text: str) -> dict:
 def mapping_llm_judgement(repository: str, mode: str, variable: str, specification: str, model: str) -> dict:
     """LLM の判定。same は、実験コードが、仕様 S と同じことをしているか。differences は、食い違いの一覧。
 
-    実験コードは、宣言した commit のものを読む。LLM の名前、指示の文のハッシュ値、返答そのものも残す。"""
+    実験コードは、宣言した commit のものを読む。宣言した呼び出しは、仕様と同じ番号の宣言（値の定義）。LLM の名前、指示の文のハッシュ値、返答そのものも残す。"""
     record = json.loads(SCHEMA.read_text(encoding="utf-8"))
     declared = next(entry for entry in record["specifications"] if entry["name"] == specification)
     commit = re.search(r'def L01\.value : String := "([0-9a-f]{40})"', "\n".join(entry["lean"] for entry in record["declarations"])).group(1)
     source = github._gh("api", "-H", "Accept: application/vnd.github.raw", f"repos/{repository}/contents/{declared['code']['path']}?ref={commit}")
     template = (Path(claims.__file__).parent / "specification_template.lean").read_text(encoding="utf-8")
+    declaration = next(entry for entry in record["declarations"] if entry["id"] == declared["id"])
     return ask(model, "\n\n".join([template.strip(), record["specification_preamble"].strip(), declared["lean"].strip()]),
-               code_source(source, declared["code"]["name"]))
+               declaration["lean"].strip(), code_source(source, declared["code"]["name"]))
 
 
 QUERIES = {"写像の検証": {"mapping_input_output_check": mapping_input_output_check, "mapping_llm_judgement": mapping_llm_judgement}}

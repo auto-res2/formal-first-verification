@@ -35,7 +35,7 @@ def test_the_judgement_keeps_the_model_the_instruction_and_the_answer(monkeypatc
 
     monkeypatch.setenv(mapping.GATEWAY_KEY, "test-key")
     monkeypatch.setattr(mapping.urllib.request, "urlopen", fake)
-    judgement = mapping.ask("anthropic/some-model", "def s : Specification := ...", "def f(x):\n    return round(x)")
+    judgement = mapping.ask("anthropic/some-model", "def s : Specification := ...", "def C10.value : Metric := ...", "def f(x):\n    return round(x)")
     assert sent["url"] == mapping.GATEWAY and sent["authorization"] == "Bearer test-key" and sent["body"]["model"] == "anthropic/some-model"
     assert "def f(x)" in sent["body"]["messages"][1]["content"]
     assert judgement["same"] is False and judgement["differences"] == ["The code rounds the result."] and judgement["model"] == "anthropic/some-model"
