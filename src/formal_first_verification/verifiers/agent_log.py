@@ -1,16 +1,20 @@
-"""Agent のログの検証。
+"""Agent のログの検証。ログは、hook が、GitHub のブランチに、少しずつ足したもの（生ログ）を読む。
 
-改変の検知: 提出されたログから、ハッシュチェーンを計算し直し、hook が GitHub に足した値と比べる。
+改変の検知: 積み上がった行から、ハッシュチェーンを計算し直し、hook が commit の文に書いた値と比べる。ブランチの書き換えと削除は、GitHub の操作の記録で見る。
+続いていること: 実験の run の起動より後に、ブランチに足された commit があるかを、GitHub の操作の記録の時刻で見る。
 ブラックリストとの照合: 道具の呼び出しの引数を、場所（テストデータの配布元の URL など）と比べる。道具の戻り値を、行に分けて、中身（テストデータの行ごとのハッシュ値）と比べる。
 """
-import gzip
 import hashlib
+import io
 import json
 import re
 import struct
+import subprocess
+import tarfile
+from datetime import datetime
 from pathlib import Path
 
-from ..observation.agent_log_hook import chain_heads
+from ..observation.agent_log_hook import LOGS, chain_heads
 
 # 行の中の数が、これより少ない行は、中身の照合に使わない（短い行は、たまたま一致する）
 MINIMUM_ROW_LENGTH = 8
@@ -18,17 +22,39 @@ NUMBER = re.compile(r"-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?")
 STRUCT_FORMATS = {"|u1": "B", "|i1": "b", "<i2": "h", "<i4": "i", "<i8": "q", "<u2": "H", "<u4": "I", "<u8": "Q", "<f4": "f", "<f8": "d"}
 
 
-def read_lines(path: Path) -> list[bytes]:
-    """ログの行（改行を含むバイト列）。gzip で圧縮したものも読む。"""
-    with (gzip.open(path, "rb") if path.suffix == ".gz" else path.open("rb")) as lines:
-        return list(lines)
+def read_branch(repository_directory: Path, reference: str) -> tuple[dict[str, list[bytes]], list[dict]]:
+    """ログのブランチから、積み上がったログ（名前 → 行）と、commit の文の値（古い順）を読む。"""
+    git = lambda *arguments: subprocess.run(["git", "-C", str(repository_directory), *arguments], check=True, capture_output=True).stdout
+    pushed = [json.loads(line) for line in git("log", "--reverse", "--format=%s", reference).decode().splitlines()]
+    logs: dict[str, list[bytes]] = {}
+    with tarfile.open(fileobj=io.BytesIO(git("archive", reference))) as archive:
+        # ファイルの名前は、最初の行の番号（桁をそろえてある）で始まるので、名前の順が、行の順
+        for member in sorted(archive.getmembers(), key=lambda member: member.name):
+            if member.isfile() and member.name.startswith(LOGS + "/"):
+                logs.setdefault(Path(member.name).parent.name, []).extend(
+                    line + b"\n" for line in archive.extractfile(member).read().split(b"\n")[:-1])
+    return logs, pushed
 
 
-def mismatched_anchors(lines: list[bytes], anchors: list[dict]) -> list[dict]:
-    """足してある値のうち、ログから計算し直した値と合わないもの。ログより長い行数を指す値も、合わないものとする。"""
-    heads = list(chain_heads(lines))
-    return [anchor for anchor in anchors
-            if not (0 < anchor["lineCount"] <= len(heads) and heads[anchor["lineCount"] - 1] == anchor["head"])]
+def mismatched_anchors(logs: dict[str, list[bytes]], pushed: list[dict]) -> list[dict]:
+    """commit の文の値のうち、積み上がった行から計算し直した値と合わないもの。積み上がった行より長い行数を指す値も、合わないものとする。"""
+    heads = {name: [""] + list(chain_heads(lines)) for name, lines in logs.items()}
+    return [anchor for value in pushed for anchor in value["anchors"]
+            if not (anchor["lineCount"] < len(heads.get(anchor["transcript"], [""])) and heads.get(anchor["transcript"], [""])[anchor["lineCount"]] == anchor["head"])]
+
+
+def _time(text: str) -> datetime:
+    return datetime.fromisoformat(text.replace("Z", "+00:00"))
+
+
+def rewrite_count(activities: list[dict]) -> int:
+    """GitHub の操作の記録のうち、ブランチの書き換え（force push）と削除の数。"""
+    return sum(activity["activity_type"] in ("force_push", "branch_deletion") for activity in activities)
+
+
+def push_count_after(activities: list[dict], started: str) -> int:
+    """GitHub の操作の記録のうち、その時刻より後に、ブランチに足されたものの数。時刻は、GitHub の側の記録。"""
+    return sum(activity["activity_type"] in ("push", "branch_creation") and _time(activity["timestamp"]) > _time(started) for activity in activities)
 
 
 def tool_calls(lines: list[bytes]) -> list[dict]:
@@ -84,13 +110,12 @@ def content_hits(calls: list[dict], blacklisted: set[str]) -> list[dict]:
 
 
 def check(logs: dict[str, list[bytes]], pushed: list[dict], locations: list[str], blacklisted: set[str]) -> dict:
-    """ログ（名前 → 行）と、hook が足した値から、照合の結果を作る。値の付いていない道具の呼び出しがあれば、検証できない。"""
+    """ログ（名前 → 行）と、hook が commit の文に書いた値から、照合の結果を作る。値の付いていない道具の呼び出しがあれば、検証できない。"""
     calls = [call for lines in logs.values() for call in tool_calls(lines)]
     anchored = {value["toolUseId"] for value in pushed}
     unanchored = [call["id"] for call in calls if call["id"] not in anchored]
     if unanchored:
         raise ValueError(f"ハッシュチェーンの値が付いていない、道具の呼び出しがある（{len(unanchored)} 件。例: {unanchored[0]}）")
-    mismatched = [anchor for value in pushed for anchor in value["anchors"]
-                  if anchor["transcript"] not in logs or mismatched_anchors(logs[anchor["transcript"]], [anchor])]
+    mismatched = mismatched_anchors(logs, pushed)
     return {"toolCallCount": len(calls), "mismatchedAnchorCount": len(mismatched),
             "locationHitCount": len(location_hits(calls, locations)), "contentHitCount": len(content_hits(calls, blacklisted))}

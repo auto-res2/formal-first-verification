@@ -223,13 +223,19 @@ def observed_writers(repository: str, mode: str, variable: str, path: str) -> li
 
 
 def agent_log_check(repository: str, mode: str, variable: str, locations: list[str], dataset: str) -> dict:
-    """agent のログの照合の結果。ログは、リポジトリの agent_logs/ に置いたもの（gzip）。ハッシュチェーンの値は、hook が、専用のブランチに足したもの。
+    """agent のログの照合の結果。ログは、hook が、リポジトリのブランチ（agent-log）に、少しずつ足したもの。
 
-    locations は、場所のブラックリスト。中身のブラックリストは、その名前のデータセットの、テストデータの行ごとのハッシュ値（データを用意したときの記録）。"""
-    logs = {path.name.removesuffix(".gz"): agent_log.read_lines(path) for path in sorted(agent_log_hook.LOGS.rglob("*.jsonl.gz"))}
-    commits = json.loads(_gh("api", "--paginate", "--slurp", f"repos/{repository}/commits?sha={agent_log_hook.ANCHOR_BRANCH}&per_page=100"))
-    pushed = [json.loads(commit["commit"]["message"]) for page in commits for commit in page]
-    return agent_log.check(logs, pushed, locations, set(prepared_dataset(repository, mode, variable, dataset)["testRowSha256s"]))
+    locations は、場所のブラックリスト。中身のブラックリストは、その名前のデータセットの、テストデータの行ごとのハッシュ値（データを用意したときの記録）。
+    rewriteCount は、ブランチの書き換えと削除の数。pushCountAfterRunStart は、実験の run の起動より後に、ブランチに足された数。どちらも、GitHub の操作の記録から取る。"""
+    branch = agent_log_hook.LOG_BRANCH
+    subprocess.run(["git", "fetch", "--quiet", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}"], check=True)
+    logs, pushed = agent_log.read_branch(Path("."), f"origin/{branch}")
+    activities = [activity for page in json.loads(_gh("api", "--paginate", "--slurp", f"repos/{repository}/activity?ref={branch}&per_page=100"))
+                  for activity in page]
+    blacklisted = set(prepared_dataset(repository, mode, variable, dataset)["testRowSha256s"])
+    return agent_log.check(logs, pushed, locations, blacklisted) | {
+        "rewriteCount": agent_log.rewrite_count(activities),
+        "pushCountAfterRunStart": agent_log.push_count_after(activities, _evidence_run(repository, mode)["created_at"])}
 
 
 QUERIES = {"GitHub": {f.__name__: f for f in (

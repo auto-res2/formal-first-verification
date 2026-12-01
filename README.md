@@ -19,7 +19,6 @@ python -m formal_first_verification run full|sanity      # 宣言が指定する
 python -m formal_first_verification execute full|sanity  # データを用意し、実験を実行し、観測したものを run-output/ に集める
 python -m formal_first_verification lean                 # 宣言と claims の形式化から、Spec.lean を書き出す
 python -m formal_first_verification verify full|sanity   # 値を検証器から取り、Lean で各 claim を判定し、結果を宣言のファイルに書く
-python -m formal_first_verification collect-agent-logs   # hook が値を取った agent のログを、agent_logs/ に、gzip で写す（agent の計算機で動かす）
 ```
 
 実験リポジトリは、テンプレート（`auto-res2/formal-first-experiment-template`）から作る。テンプレートには、実行用と検証用の workflow、Lean のプロジェクトの設定、agent の hook の設定が入っている。どれも、この検証機構を、commit を指定して入れる。
@@ -35,12 +34,14 @@ uv run --no-project --with "git+https://github.com/auto-res2/formal-first-verifi
 | 宣言 | `formal/claims.json`。対象ごとの仕様 S（`specifications`）と、仕様が使う宣言（`specification_preamble`）を含む |
 | 実行の設定 | `formal/execution.json` |
 | Lean のプロジェクトの設定 | `formal/lean/`（`lakefile.toml`、`lean-toolchain`、`lake-manifest.json`） |
-| agent のログ | `agent_logs/`（`collect-agent-logs` が書く）。hook が足した値は、ブランチ `agent-log-anchors` |
+| agent のログ | ブランチ `agent-log`。hook が、道具の呼び出しのたびに、生ログの増えた分と、ハッシュチェーンの値を足す |
 | LLM の鍵 | リポジトリの secret。`RIKYU_API_KEY`（LLM の名前が `rikyu/<名前>` のとき）、`VERCEL_AI_GATEWAY_API_KEY`（それ以外） |
 
 ## Agent のログの hook
 
-agent の実行環境の設定（実験リポジトリの `.claude/settings.json`）から、道具を使う前と、応答を終えるときに呼ぶ。そこまでのログのハッシュチェーンの値を、そのプロジェクトの origin のリポジトリの、ブランチ `agent-log-anchors` に、中身の無い commit として足す。
+agent の実行環境の設定（実験リポジトリの `.claude/settings.json`）から、道具を使う前と、応答を終えるときに呼ぶ。そのプロジェクトの origin のリポジトリの、ブランチ `agent-log` に、commit を 1 つ足す。commit のファイルは、前回から増えたログの行（生ログ）。commit の文は、道具の番号と、ログごとの行数とハッシュチェーンの値。
+
+検証（問い合わせ `agent_log_check`）は、ブランチに積み上がったログを読む。積み上がった行から計算し直したハッシュチェーンの値を、commit の文の値と比べる。ブランチの書き換えと削除、足された時刻は、GitHub の操作の記録から取る。ログを、別に提出する手順は、無い。
 
 ```sh
 python -m formal_first_verification.observation.agent_log_hook   # hook の入力は、標準入力の JSON。プロジェクトは、環境変数 CLAUDE_PROJECT_DIR

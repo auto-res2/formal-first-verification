@@ -4,15 +4,12 @@
   python -m formal_first_verification execute full|sanity  データを用意し、実験を実行し、観測したものを run-output/ に集める
   python -m formal_first_verification lean                 宣言と claims の形式化から、Spec.lean を書き出す
   python -m formal_first_verification verify full|sanity   変数の値を検証器から取り、Lean で各 claim を判定し、結果を宣言のファイルに書く
-  python -m formal_first_verification collect-agent-logs   hook が値を取った agent のログを、agent_logs/ に、gzip で写す（agent の計算機で動かす）
 """
 import json
 import os
 import subprocess
 import sys
-from pathlib import Path
 
-from .observation import agent_log_hook
 from .observation.run import execute, run
 from .schema import claims
 from .schema.claims import FORMAL, SCHEMA
@@ -64,11 +61,6 @@ def verify(mode: str) -> None:
         sys.exit(1)
 
 
-def collect_agent_logs() -> None:
-    for path in agent_log_hook.collect(Path.cwd()):
-        print(path)
-
-
 if __name__ == "__main__":
     command, arguments = sys.argv[1], sys.argv[2:]
-    {"run": run, "execute": execute, "lean": lean, "verify": verify, "collect-agent-logs": collect_agent_logs}[command](*arguments)
+    {"run": run, "execute": execute, "lean": lean, "verify": verify}[command](*arguments)
