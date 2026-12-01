@@ -19,6 +19,7 @@ from pathlib import Path
 
 from .. import npz
 from ..schema import claims
+from ..verifiers import agent_log
 
 # 実験リポジトリの formal/。命令は、リポジトリの一番上で動かす
 FORMAL = Path("formal")
@@ -74,10 +75,12 @@ def _prepare_dataset(dataset: dict, mode: str) -> dict:
         location = dataset["location"]
         path.write_bytes(urllib.request.urlopen(location).read() if "://" in location else Path(location).read_bytes())
     arrays = npz.read_arrays(path)
+    # テストデータの、行ごとのハッシュ値。agent のログの照合に使う。1 件が 1 つの値だけの配列（ラベル）は、行として短すぎるので、取らない
+    test_rows = sorted({row for key in dataset["test_arrays"] if len(arrays[key][0]) >= 2 for row in agent_log.row_sha256s(*arrays[key])})
     # 項目は、ファイルの中の配列。名前、型、件数（最初の次元）、1 件の形（残りの次元）
     return {"name": dataset["name"], "location": location, "checksum": hashlib.sha256(path.read_bytes()).hexdigest(),
             "fields": [{"name": key, "type": NUMPY_TYPE_NAMES.get(arrays[key][1], arrays[key][1]), "count": arrays[key][0][0],
-                        "shape": arrays[key][0][1:]} for key in sorted(arrays)]}
+                        "shape": arrays[key][0][1:]} for key in sorted(arrays)], "testRowSha256s": test_rows}
 
 
 def _gpu_names() -> list[str]:

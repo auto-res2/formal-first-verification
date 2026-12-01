@@ -13,6 +13,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from .. import npz
+from . import agent_log
 
 BRANCH = "main"
 EXPERIMENT_WORKFLOW = "run_experiment.yml"
@@ -206,7 +207,17 @@ def observed_writers(repository: str, mode: str, variable: str, path: str) -> li
     return sorted({event["writer"] or "(不明)" for event in events if event["path"] == path})
 
 
+def agent_log_check(repository: str, mode: str, variable: str, locations: list[str], dataset: str) -> dict:
+    """agent のログの照合の結果。ログは、リポジトリの agent_logs/ に置いたもの（gzip）。ハッシュチェーンの値は、hook が、専用のブランチに足したもの。
+
+    locations は、場所のブラックリスト。中身のブラックリストは、その名前のデータセットの、テストデータの行ごとのハッシュ値（データを用意したときの記録）。"""
+    logs = {path.name.removesuffix(".gz"): agent_log.read_lines(path) for path in sorted(agent_log.LOGS.rglob("*.jsonl.gz"))}
+    commits = json.loads(_gh("api", "--paginate", "--slurp", f"repos/{repository}/commits?sha={agent_log.ANCHOR_BRANCH}&per_page=100"))
+    pushed = [json.loads(commit["commit"]["message"]) for page in commits for commit in page]
+    return agent_log.check(logs, pushed, locations, set(prepared_dataset(repository, mode, variable, dataset)["testRowSha256s"]))
+
+
 QUERIES = {"GitHub": {f.__name__: f for f in (
     artifact_digest, declaration_checksum, experiment_output, artifact_json, prepared_dataset, file_array_checksums, observed_call, observed_model,
     observed_value, observed_values, observed_array_key, observed_fields, observed_names, observed_epochs_using_all_rows,
-    observed_common_row_count, observed_writers)}}
+    observed_common_row_count, observed_writers, agent_log_check)}}
