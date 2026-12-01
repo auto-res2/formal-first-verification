@@ -83,10 +83,6 @@ def content_hits(calls: list[dict], blacklisted: set[str]) -> list[dict]:
     return hits
 
 
-LOGS = Path("agent_logs")
-ANCHOR_BRANCH = "agent-log-anchors"
-
-
 def check(logs: dict[str, list[bytes]], pushed: list[dict], locations: list[str], blacklisted: set[str]) -> dict:
     """ログ（名前 → 行）と、hook が足した値から、照合の結果を作る。値の付いていない道具の呼び出しがあれば、検証できない。"""
     calls = [call for lines in logs.values() for call in tool_calls(lines)]

@@ -13,6 +13,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from .. import npz
+from ..observation import agent_log_hook
 from . import agent_log
 
 BRANCH = "main"
@@ -211,8 +212,8 @@ def agent_log_check(repository: str, mode: str, variable: str, locations: list[s
     """agent のログの照合の結果。ログは、リポジトリの agent_logs/ に置いたもの（gzip）。ハッシュチェーンの値は、hook が、専用のブランチに足したもの。
 
     locations は、場所のブラックリスト。中身のブラックリストは、その名前のデータセットの、テストデータの行ごとのハッシュ値（データを用意したときの記録）。"""
-    logs = {path.name.removesuffix(".gz"): agent_log.read_lines(path) for path in sorted(agent_log.LOGS.rglob("*.jsonl.gz"))}
-    commits = json.loads(_gh("api", "--paginate", "--slurp", f"repos/{repository}/commits?sha={agent_log.ANCHOR_BRANCH}&per_page=100"))
+    logs = {path.name.removesuffix(".gz"): agent_log.read_lines(path) for path in sorted(agent_log_hook.LOGS.rglob("*.jsonl.gz"))}
+    commits = json.loads(_gh("api", "--paginate", "--slurp", f"repos/{repository}/commits?sha={agent_log_hook.ANCHOR_BRANCH}&per_page=100"))
     pushed = [json.loads(commit["commit"]["message"]) for page in commits for commit in page]
     return agent_log.check(logs, pushed, locations, set(prepared_dataset(repository, mode, variable, dataset)["testRowSha256s"]))
 

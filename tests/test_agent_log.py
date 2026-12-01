@@ -85,29 +85,74 @@ def test_check_cannot_verify_when_a_tool_call_has_no_anchor():
         raise AssertionError("値の付いていない呼び出しがあるのに、結果が出た")
 
 
-def test_the_hook_pushes_the_chain_head_as_a_commit(tmp_path):
-    """hook を、本物と同じ入力で動かす。足す先は、手元に作ったリポジトリ。"""
+def run_hook(event, project, home, wait=True):
     import subprocess
     import sys
 
     from formal_first_verification.observation import agent_log_hook
 
-    remote, home = tmp_path / "remote.git", tmp_path / "home"
+    process = subprocess.Popen([sys.executable, agent_log_hook.__file__], stdin=subprocess.PIPE, text=True,
+                               env={"HOME": str(home), "PATH": "/usr/bin:/bin", "CLAUDE_PROJECT_DIR": str(project)})
+    process.stdin.write(json.dumps(event))
+    process.stdin.close()
+    if wait:
+        assert process.wait() == 0
+    return process
+
+
+def make_project(tmp_path):
+    """agent が動くプロジェクトと、その origin（手元に作ったリポジトリ）。"""
+    import subprocess
+
+    remote, project = tmp_path / "remote.git", tmp_path / "project"
     subprocess.run(["git", "init", "--quiet", "--bare", str(remote)], check=True)
+    subprocess.run(["git", "init", "--quiet", str(project)], check=True)
+    subprocess.run(["git", "-C", str(project), "remote", "add", "origin", str(remote)], check=True)
+    return remote, project
+
+
+def pushed_values(remote):
+    import subprocess
+
+    messages = subprocess.run(["git", "-C", str(remote), "log", "--reverse", "--format=%s", "agent-log-anchors"], check=True, capture_output=True, text=True).stdout
+    return [json.loads(line) for line in messages.splitlines()]
+
+
+def test_the_hook_pushes_the_chain_head_to_the_origin_of_the_project(tmp_path, monkeypatch):
+    """hook を、本物と同じ入力で動かす。足す先は、プロジェクトの origin（手元に作ったリポジトリ）。そのあと、ログを集めて、照合する。"""
+    from formal_first_verification.observation import agent_log_hook
+
+    remote, project = make_project(tmp_path)
+    home = tmp_path / "home"
     transcript = tmp_path / "session.jsonl"
     subagent = tmp_path / "session" / "subagents" / "agent-a1.jsonl"
     subagent.parent.mkdir(parents=True)
     lines = log()
     transcript.write_bytes(b"".join(lines[:1]))
     subagent.write_bytes(lines[2])
-    for number, (tool, agent) in enumerate([("t1", None), ("t2", "a1")]):
-        event = {"session_id": "s", "transcript_path": str(transcript), "hook_event_name": "PreToolUse", "tool_use_id": tool, "agent_id": agent}
-        subprocess.run([sys.executable, agent_log_hook.__file__, str(remote), "agent-log-anchors"], input=json.dumps(event), text=True,
-                       check=True, env={"HOME": str(home), "PATH": "/usr/bin:/bin"})
+    for tool, agent in [("t1", None), ("t2", "a1")]:
+        run_hook({"session_id": "s", "transcript_path": str(transcript), "hook_event_name": "PreToolUse", "tool_use_id": tool, "agent_id": agent}, project, home)
         transcript.write_bytes(b"".join(lines[:3]))
-    messages = subprocess.run(["git", "-C", str(remote), "log", "--reverse", "--format=%s", "agent-log-anchors"], check=True, capture_output=True, text=True).stdout
-    values = [json.loads(line) for line in messages.splitlines()]
+    values = pushed_values(remote)
     assert [value["toolUseId"] for value in values] == ["t1", "t2"]
     assert values[0]["anchors"] == [{"transcript": "session.jsonl", "lineCount": 1, "head": list(chain_heads(lines[:1]))[-1]}]
     assert [anchor["transcript"] for anchor in values[1]["anchors"]] == ["session.jsonl", "agent-a1.jsonl"]
     assert values[1]["anchors"][0] == {"transcript": "session.jsonl", "lineCount": 3, "head": list(chain_heads(lines[:3]))[-1]}
+
+    monkeypatch.setenv("HOME", str(home))
+    written = agent_log_hook.collect(project)
+    assert [path.name for path in written] == ["session.jsonl.gz", "agent-a1.jsonl.gz"]
+    logs = {path.name.removesuffix(".gz"): agent_log.read_lines(path) for path in written}
+    assert logs["session.jsonl"] == lines[:3]
+    assert agent_log.check(logs, values, [], set())["mismatchedAnchorCount"] == 0
+
+
+def test_hooks_running_at_the_same_time_all_push(tmp_path):
+    """道具の呼び出しが並んで走ると、hook も並んで走る。どの値も、足される。"""
+    remote, project = make_project(tmp_path)
+    transcript = tmp_path / "session.jsonl"
+    transcript.write_bytes(b"".join(log()))
+    processes = [run_hook({"session_id": "s", "transcript_path": str(transcript), "hook_event_name": "PreToolUse", "tool_use_id": f"t{number}"},
+                          project, tmp_path / "home", wait=False) for number in range(5)]
+    assert [process.wait() for process in processes] == [0] * 5
+    assert sorted(value["toolUseId"] for value in pushed_values(remote)) == [f"t{number}" for number in range(5)]

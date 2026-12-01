@@ -7,8 +7,8 @@
 | 置き場 | 役目 |
 |---|---|
 | `src/formal_first_verification/schema/` | スキーマ。宣言のファイル（`formal/claims.json`）を読み、Lean のファイルに直す |
-| `src/formal_first_verification/verifiers/` | 各検証器。GitHub の検証器（検証される値を、run と artifact から取る）、Lean の検証器（claim ごとに真偽を出す）、仕様 S の検査（仕様が、テンプレートの欄を、すべて定義しているかを見る） |
-| `src/formal_first_verification/observation/` | 観測機構。実行の入口、プロセスの外で測る部分、プロセスの中の記録 |
+| `src/formal_first_verification/verifiers/` | 各検証器。GitHub の検証器（検証される値を、run と artifact から取る）、Lean の検証器（claim ごとに真偽を出す）、仕様 S の検査、写像の検証（入出力の検証、LLM as a judge）、書き込みの検証、Agent のログの照合 |
+| `src/formal_first_verification/observation/` | 観測機構。実行の入口、プロセスの外で測る部分、プロセスの中の記録、OS の観測（ファイルへの書き込みを、外から見る）、Agent のログの hook |
 
 ## 使い方
 
@@ -19,6 +19,13 @@ python -m formal_first_verification run full|sanity      # 宣言が指定する
 python -m formal_first_verification execute full|sanity  # データを用意し、実験を実行し、観測したものを run-output/ に集める
 python -m formal_first_verification lean                 # 宣言と claims の形式化から、Spec.lean を書き出す
 python -m formal_first_verification verify full|sanity   # 値を検証器から取り、Lean で各 claim を判定し、結果を宣言のファイルに書く
+python -m formal_first_verification collect-agent-logs   # hook が値を取った agent のログを、agent_logs/ に、gzip で写す（agent の計算機で動かす）
+```
+
+実験リポジトリは、テンプレート（`auto-res2/formal-first-experiment-template`）から作る。テンプレートには、実行用と検証用の workflow、Lean のプロジェクトの設定、agent の hook の設定が入っている。どれも、この検証機構を、commit を指定して入れる。
+
+```sh
+uv run --no-project --with "git+https://github.com/auto-res2/formal-first-verification@<commit>" python -m formal_first_verification verify full
 ```
 
 実験リポジトリの側に要るもの。
@@ -28,6 +35,16 @@ python -m formal_first_verification verify full|sanity   # 値を検証器から
 | 宣言 | `formal/claims.json`。対象ごとの仕様 S（`specifications`）と、仕様が使う宣言（`specification_preamble`）を含む |
 | 実行の設定 | `formal/execution.json` |
 | Lean のプロジェクトの設定 | `formal/lean/`（`lakefile.toml`、`lean-toolchain`、`lake-manifest.json`） |
+| agent のログ | `agent_logs/`（`collect-agent-logs` が書く）。hook が足した値は、ブランチ `agent-log-anchors` |
+| LLM の鍵 | リポジトリの secret。`RIKYU_API_KEY`（LLM の名前が `rikyu/<名前>` のとき）、`VERCEL_AI_GATEWAY_API_KEY`（それ以外） |
+
+## Agent のログの hook
+
+agent の実行環境の設定（実験リポジトリの `.claude/settings.json`）から、道具を使う前と、応答を終えるときに呼ぶ。そこまでのログのハッシュチェーンの値を、そのプロジェクトの origin のリポジトリの、ブランチ `agent-log-anchors` に、中身の無い commit として足す。
+
+```sh
+python -m formal_first_verification.observation.agent_log_hook   # hook の入力は、標準入力の JSON。プロジェクトは、環境変数 CLAUDE_PROJECT_DIR
+```
 
 ## 仕様 S の検査
 
