@@ -110,12 +110,12 @@ def content_hits(calls: list[dict], blacklisted: set[str]) -> list[dict]:
 
 
 def check(logs: dict[str, list[bytes]], pushed: list[dict], locations: list[str], blacklisted: set[str]) -> dict:
-    """ログ（名前 → 行）と、hook が commit の文に書いた値から、照合の結果を作る。値の付いていない道具の呼び出しがあれば、検証できない。"""
+    """ログ（名前 → 行）と、hook が commit の文に書いた値から、照合の結果を作る。
+
+    unanchoredToolCallCount は、ログにある道具の呼び出しのうち、hook の値が付いていないものの数（hook が動いていない間の呼び出し）。"""
     calls = [call for lines in logs.values() for call in tool_calls(lines)]
     anchored = {value["toolUseId"] for value in pushed}
     unanchored = [call["id"] for call in calls if call["id"] not in anchored]
-    if unanchored:
-        raise ValueError(f"ハッシュチェーンの値が付いていない、道具の呼び出しがある（{len(unanchored)} 件。例: {unanchored[0]}）")
     mismatched = mismatched_anchors(logs, pushed)
-    return {"toolCallCount": len(calls), "mismatchedAnchorCount": len(mismatched),
+    return {"toolCallCount": len(calls), "unanchoredToolCallCount": len(unanchored), "mismatchedAnchorCount": len(mismatched),
             "locationHitCount": len(location_hits(calls, locations)), "contentHitCount": len(content_hits(calls, blacklisted))}

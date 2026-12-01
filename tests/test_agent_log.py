@@ -88,19 +88,16 @@ def pushed(lines, tool_use_ids, name="session.jsonl"):
 def test_check_counts_mismatches_and_hits():
     lines = log()
     result = agent_log.check({"session.jsonl": lines}, pushed(lines, ["t1", "t2"]), ["https://example.org/paper"], set())
-    assert result == {"toolCallCount": 2, "mismatchedAnchorCount": 0, "locationHitCount": 1, "contentHitCount": 0}
+    assert result == {"toolCallCount": 2, "unanchoredToolCallCount": 0, "mismatchedAnchorCount": 0, "locationHitCount": 1, "contentHitCount": 0}
     edited = [lines[0], entry("user", {"type": "tool_result", "tool_use_id": "t1", "content": "edited"}), *lines[2:]]
     assert agent_log.check({"session.jsonl": edited}, pushed(lines, ["t1", "t2"]), [], set())["mismatchedAnchorCount"] == 1
 
 
-def test_check_cannot_verify_when_a_tool_call_has_no_anchor():
+def test_a_tool_call_without_an_anchor_is_counted():
+    """hook が動いていない間の呼び出しは、止めずに、数として返す。"""
     lines = log()
-    try:
-        agent_log.check({"session.jsonl": lines}, pushed(lines, ["t1"]), [], set())
-    except ValueError as error:
-        assert "t2" in str(error)
-    else:
-        raise AssertionError("値の付いていない呼び出しがあるのに、結果が出た")
+    result = agent_log.check({"session.jsonl": lines}, pushed(lines, ["t1"]), [], set())
+    assert result["toolCallCount"] == 2 and result["unanchoredToolCallCount"] == 1
 
 
 def run_hook(event, project, home, wait=True):

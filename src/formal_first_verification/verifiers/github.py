@@ -226,7 +226,7 @@ def agent_log_check(repository: str, mode: str, variable: str, locations: list[s
     """agent のログの照合の結果。ログは、hook が、リポジトリのブランチ（agent-log）に、少しずつ足したもの。
 
     locations は、場所のブラックリスト。中身のブラックリストは、その名前のデータセットの、テストデータの行ごとのハッシュ値（データを用意したときの記録）。
-    rewriteCount は、ブランチの書き換えと削除の数。pushCountAfterRunStart は、実験の run の起動より後に、ブランチに足された数。どちらも、GitHub の操作の記録から取る。"""
+    unanchoredToolCallCount は、ログにある道具の呼び出しのうち、hook の値が付いていないものの数。rewriteCount は、ブランチの書き換えと削除の数。pushCountAfterRunStart は、実験の run の起動より後に、ブランチに足された数。どちらも、GitHub の操作の記録から取る。"""
     branch = agent_log_hook.LOG_BRANCH
     subprocess.run(["git", "fetch", "--quiet", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}"], check=True)
     logs, pushed = agent_log.read_branch(Path("."), f"origin/{branch}")
