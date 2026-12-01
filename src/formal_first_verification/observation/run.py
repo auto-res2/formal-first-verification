@@ -19,7 +19,7 @@ from pathlib import Path
 
 from .. import npz
 from ..schema import claims
-from ..verifiers import agent_log
+from ..verifiers import agent_log, mapping
 
 # 実験リポジトリの formal/。命令は、リポジトリの一番上で動かす
 FORMAL = Path("formal")
@@ -198,6 +198,14 @@ def execute(mode: str) -> None:
                                check=True, capture_output=True, text=True).stdout
     _write("code.json", {"language": language, "dependencies": json.loads(installed), "setupCommand": config["setup_command"],
                          "command": config["command"], "environmentVariables": sorted(map(list, variables.items()))})
+    # 入出力の検証: 宣言から決まる入力で、実験コードの関数を呼び、入力と出力を記録する。仕様 S の出力との比べは、検証のときに行う
+    recorded = []
+    for check in config["mapping_checks"]:
+        cases = mapping.generate_cases(check)
+        outputs = subprocess.run([python, str(Path(__file__).parent / "mapping_driver.py"), json.dumps(check | {"cases": cases})], check=True, capture_output=True,
+                                 text=True, env=os.environ | {"PYTHONPATH": os.pathsep.join(module_paths[1:])}).stdout
+        recorded.append(check | {"cases": cases, "outputs": json.loads(outputs)})
+    _write("mapping_outputs.json", recorded)
     for path in config["outputs"]:
         target = RUN_OUTPUT / "outputs" / path
         target.parent.mkdir(parents=True, exist_ok=True)

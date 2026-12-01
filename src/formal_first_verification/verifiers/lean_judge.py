@@ -2,9 +2,9 @@
 import re
 
 from ..schema.claims import LEAN, _given, lean_literal
-from . import github, specification
+from . import github, mapping, specification
 
-QUERIES = github.QUERIES | specification.QUERIES
+QUERIES = github.QUERIES | specification.QUERIES | mapping.QUERIES
 STANDARD_AXIOMS = ["propext", "Classical.choice", "Quot.sound"]
 # proved% は、証明が通った定理だけを参照する。通らなかった定理は Lean が sorry で埋めて残すので、名前があるだけでは使えない
 HEADER = ["import Spec", "import Values", "open Spec Values",
@@ -120,6 +120,16 @@ def judge(record: dict, axioms: dict, errors: dict[str, str]) -> dict[str, dict]
             results[name] = {"status": "verified", "verdict": "偽", "axioms": sorted(set(used) - set(record["axioms"]))}
         else:
             results[name] = {"status": "inconclusive"}
+    # LLM as a judge の行は、機械的検証の真（verified）とは、別の枠（judged）にする。その行に頼る行にも、頼っていることを残す
+    claims_by_id = {claim["id"]: claim for claim in record["claims"]}
+    for name in record["lean_order"]:
+        claim, result = claims_by_id[name], results[name]
+        if claim["kind"] == "llm" and result["status"] == "verified":
+            result["status"] = "judged"
+        relied = sorted({i for premise in claim.get("premises", []) for i in ([premise] if results[premise]["status"] == "judged" else [])
+                         + results[premise].get("reliesOnLlmJudgement", [])})
+        if relied:
+            result["reliesOnLlmJudgement"] = relied
     # inconclusive の理由: 成り立たなかった前提
     for claim in record["claims"]:
         result = results[claim["id"]]
