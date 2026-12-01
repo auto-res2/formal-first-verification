@@ -1,0 +1,146 @@
+"""Lean の検証器。検証される値を検証器から取り、Lean の値と定理のファイルを書き、Lean の出力から判定を読む。"""
+import re
+
+from ..schema.claims import LEAN, _given, lean_literal
+from .github import QUERIES
+STANDARD_AXIOMS = ["propext", "Classical.choice", "Quot.sound"]
+# proved% は、証明が通った定理だけを参照する。通らなかった定理は Lean が sorry で埋めて残すので、名前があるだけでは使えない
+HEADER = ["import Spec", "import Values", "open Spec Values",
+          "open Lean Elab Term in",
+          "elab \"proved% \" theoremName:ident : term => do",
+          "  let name ← realizeGlobalConstNoOverloadWithInfo theoremName",
+          "  if (← collectAxioms name).contains ``sorryAx then throwError \"{name} は証明されていない\"",
+          "  return mkConst name"]
+
+
+def _query(repository: str, mode: str, name: str, variable: dict):
+    return QUERIES[variable["verifier"]][variable["query"]](repository, mode, name, **variable.get("args", {}))
+
+
+def query_values(record: dict, repository: str, mode: str) -> tuple[dict, dict[str, str]]:
+    """変数を、検証器に問い合わせる。(JSON の値, 取れなかった理由) を返す。"""
+    values, errors = {}, {}
+    for name, variable in record["variables"].items():
+        try:
+            values[name] = _query(repository, mode, name, variable)
+        except Exception as error:  # 取れなかった値を使う claim だけを、未検証にする
+            errors[name] = str(error)
+    return values, errors
+
+
+def write_values(record: dict) -> None:
+    """検証される値から、Values.lean を書く。"""
+    lines = ["import Spec", "/-! 検証される値。parse_claims.py が生成する。手で編集しない。 -/", "namespace Values", "open Spec"]
+    for name, variable in record["variables"].items():
+        if "verified" in variable:
+            lines.append(f"def {name} : {variable['type']} := {lean_literal(variable['type'], variable['verified']['value'])}")
+    (LEAN / "Values.lean").write_text("\n".join(lines + ["end Values", ""]), encoding="utf-8")
+
+
+def _needed(claim: dict) -> set[str]:
+    """claim が使う、検証される値の名前。"""
+    return {a["name"] for a in claim["arguments"]} - set(_given(claim)) | set(claim.get("received", {}).values())
+
+
+def _statement(claim: dict) -> str:
+    given = _given(claim)
+    return " ".join([claim["id"]] + [given.get(argument["name"], argument["name"]) for argument in claim["arguments"]])
+
+
+def _proof(claim: dict) -> str:
+    return f"{claim['id']}_axiom" if claim["kind"] == "axiom" else f"{claim['id']}_holds"
+
+
+def candidates(record: dict, available: set[str]) -> list[str]:
+    """各 claim の、真である定理と偽である（否定の）定理。通ったほうが判定になる。値が揃った claim だけを書く。"""
+    claims = {claim["id"]: claim for claim in record["claims"]}
+    axioms, leaves, derived = [], [], {}
+    for claim in record["claims"]:
+        name, statement = claim["id"], _statement(claim)
+        if not _needed(claim) <= available:
+            continue
+        if claim["kind"] == "axiom":
+            # 公理は、検証される値に対してだけ宣言する
+            axioms.append(f"axiom {name}_axiom : {statement}")
+            leaves.append(f"#print axioms {name}_axiom")
+        elif claim["kind"] == "derived":
+            # 命題は、前提の「かつ」（comparison があれば、最後に値の比較が 1 つ付く）。真は、前提の証明を並べる。偽は、偽の前提が 1 つあれば足りる
+            premises, compared = claim["premises"], claim.get("comparison", False)
+            count = len(premises) + compared
+            part = lambda n: "h" + ".2" * n + (".1" if n < count - 1 else "")
+            proofs = [_proof(claims[i]) for i in premises] + ["by decide +kernel"] * compared
+            refutations = [f"| exact (proved% {i}_fails) {part(n)}" for n, i in enumerate(premises)]
+            if compared:
+                refutations.append(f"| exact absurd {part(count - 1)} (by decide +kernel)")
+            derived[name] = [f"theorem {name}_holds : {statement} := " + (proofs[0] if count == 1 else "⟨" + ", ".join(proofs) + "⟩"),
+                             f"theorem {name}_fails : ¬ ({statement}) := fun h => by first " + " ".join(refutations),
+                             f"#print axioms {name}_holds", f"#print axioms {name}_fails"]
+        else:
+            leaves += [f"theorem {name}_holds : {statement} := by decide +kernel",
+                       f"theorem {name}_fails : ¬ ({statement}) := by decide +kernel",
+                       f"#print axioms {name}_holds", f"#print axioms {name}_fails"]
+    # 導く claims は、lean_order の順（前提が先）に置く
+    return axioms + leaves + [line for name in record["lean_order"] if name in derived for line in derived[name]]
+
+
+def read_axioms(lean_output: str) -> dict[str, list[str] | None]:
+    """定理ごとの、依存する公理。証明が通らなかった定理は sorryAx に依存する。出力に無い定理は None。"""
+    flat = re.sub(r"\s+", " ", lean_output)
+    short = lambda name: name.removeprefix("Spec.")
+    axioms = {short(name): [] for name in re.findall(r"'([\w.]+)' does not depend on any axioms", flat)}
+    axioms |= {short(name): [short(axiom) for axiom in listed.split(", ")]
+               for name, listed in re.findall(r"'([\w.]+)' depends on axioms: \[([^\]]*)\]", flat)}
+    return axioms
+
+
+def judge(record: dict, axioms: dict, errors: dict[str, str]) -> dict[str, dict]:
+    """claim ごとの結果。真か偽かは、通った定理で決まる。公理に置いた claim は、公理の種類を返す。"""
+    declared = {f"{claim['id']}_axiom" for claim in record["claims"] if claim["kind"] == "axiom"}
+    allowed = set(record["axioms"]) | declared
+    results = {}
+
+    def passed(name: str) -> list[str] | None:
+        used = axioms.get(name)
+        return used if used is not None and "sorryAx" not in used and all(a in allowed for a in used) else None
+
+    for claim in record["claims"]:
+        name = claim["id"]
+        lacking = sorted(_needed(claim) & set(errors))
+        if lacking:
+            results[name] = {"status": "unverified", "reason": "値が取れない: " + "、".join(f"{n}（{errors[n]}）" for n in lacking)}
+        elif claim["kind"] == "axiom":
+            # 検証器が無くて置いた公理は unverifiable、仕組みへの信頼として置いた公理は axiom
+            results[name] = {"status": "unverifiable" if claim["axiom_kind"] == "unverifiable" else "axiom", "axiom_kind": claim["axiom_kind"],
+                             "axiom": f"{name}_axiom" if axioms.get(f"{name}_axiom") is not None else None}
+        elif (used := passed(f"{name}_holds")) is not None:
+            results[name] = {"status": "verified", "verdict": "真", "axioms": sorted(set(used) - set(record["axioms"]))}
+        elif (used := passed(f"{name}_fails")) is not None:
+            results[name] = {"status": "verified", "verdict": "偽", "axioms": sorted(set(used) - set(record["axioms"]))}
+        else:
+            results[name] = {"status": "inconclusive"}
+    # inconclusive の理由: 成り立たなかった前提
+    for claim in record["claims"]:
+        result = results[claim["id"]]
+        if result["status"] != "inconclusive":
+            continue
+        failed = [i for i in claim.get("premises", []) if not results[i].get("axiom") and results[i].get("verdict") != "真"]
+        result["reason"] = ("成り立たなかった前提: " + "、".join(failed)) if failed else "真の定理も偽の定理も通らなかった"
+    return results
+
+
+def write_theorems(record: dict, results: dict, available: set[str]) -> None:
+    """判定が付いた命題を、真なら定理、偽なら否定の定理として Theorems.lean に書く。"""
+    keep = {f"{name}_{'holds' if result['verdict'] == '真' else 'fails'}" for name, result in results.items() if "verdict" in result}
+    lines = HEADER + ["/-! 各命題の判定。parse_claims.py が生成する。手で編集しない。 -/"]
+    for line in candidates(record, available):
+        theorem = re.match(r"theorem ([\w.]+)", line)
+        if line.startswith("axiom ") or (theorem and theorem.group(1) in keep):
+            lines.append(line)
+    # 最後に言うこと（メインの claim が成り立つか）に、名前を付ける
+    claims = {claim["id"]: claim for claim in record["claims"]}
+    main = record["main_claim"]
+    if "verdict" in results[main]:
+        holds = results[main]["verdict"] == "真"
+        statement = _statement(claims[main])
+        lines.append(f"theorem main_claim : {statement if holds else f'¬ ({statement})'} := {main}_{'holds' if holds else 'fails'}")
+    (LEAN / "Theorems.lean").write_text("\n".join(lines) + "\n", encoding="utf-8")

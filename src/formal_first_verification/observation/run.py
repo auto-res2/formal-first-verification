@@ -1,0 +1,181 @@
+"""観測。実行の入口と、プロセスの外で測る部分。
+
+  run      宣言（formal/claims.json）が指定する commit を取り出し、その中身だけで実験を実行する
+  execute  データを用意し、実験を実行し、観測したものを run-output/ に集める（取り出した commit の中で呼ばれる）
+"""
+import hashlib
+import json
+import math
+import os
+import platform
+import random
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+from .. import npz
+
+# 実験リポジトリの formal/。命令は、リポジトリの一番上で動かす
+FORMAL = Path("formal")
+# プロセスの中の記録の処理（sitecustomize.py）の場所
+INSIDE = Path(__file__).parent / "inside"
+RUN_OUTPUT = Path("run-output")
+SCHEMA = FORMAL / "claims.json"
+EXECUTION = Path("execution")
+THREAD_COUNT_VARIABLES = ["OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"]
+# npy の型の表記と、記録の処理が書く型の名前（numpy の dtype の名前）
+NUMPY_TYPE_NAMES = {"|u1": "uint8", "|i1": "int8", "<i4": "int32", "<i8": "int64", "<f4": "float32", "<f8": "float64"}
+
+
+def run(mode: str) -> None:
+    # 対象の commit は、共通の補題の宣言（L01.value）
+    commit = re.search(r'def L01\.value : String := "([0-9a-f]{40})"',
+                       "\n".join(declaration["lean"] for declaration in json.loads(SCHEMA.read_text(encoding="utf-8"))["declarations"])).group(1)
+    subprocess.run(["git", "worktree", "add", "--detach", str(EXECUTION), commit], check=True)
+    subprocess.run([sys.executable, "-m", "formal_first_verification", "execute", mode], cwd=EXECUTION, check=True)
+    shutil.rmtree(RUN_OUTPUT, ignore_errors=True)
+    shutil.copytree(EXECUTION / RUN_OUTPUT, RUN_OUTPUT)
+    # 取り出した commit の番号と、取り出した後に書き換えたファイルの有無は、実験コードとは別に記録する
+    head = subprocess.run(["git", "-C", str(EXECUTION), "describe", "--always", "--abbrev=40", "--dirty", "--exclude", "*"],
+                          check=True, capture_output=True, text=True).stdout.strip()
+    _write("repository_commit.json", {"commit": head})
+
+
+def _write(name: str, value) -> None:
+    (RUN_OUTPUT / name).write_text(json.dumps(value, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+
+
+def _prepare_dataset(dataset: dict, mode: str) -> dict:
+    """データのファイル（npz）を、実験が読む場所に用意する。試運転では、乱数の配列を書く（本番のデータで先に実験しないため）。"""
+    path = Path(dataset["path"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if mode == "sanity":
+        generator = random.Random(0)
+        arrays = {}
+        for array in dataset["sanity"]:
+            count = math.prod(array["shape"])
+            # ラベル（1 次元）は 0〜9、画像は 0〜255
+            data = bytes(generator.randrange(10) for _ in range(count)) if len(array["shape"]) == 1 else generator.randbytes(count)
+            arrays[array["key"]] = (array["shape"], "|u1", data)
+        npz.write_arrays(path, arrays)
+        location = f"sanity:{dataset['name']}"
+    else:
+        location = dataset["location"]
+        path.write_bytes(urllib.request.urlopen(location).read() if "://" in location else Path(location).read_bytes())
+    arrays = npz.read_arrays(path)
+    # 項目は、ファイルの中の配列。名前、型、件数（最初の次元）、1 件の形（残りの次元）
+    return {"name": dataset["name"], "location": location, "checksum": hashlib.sha256(path.read_bytes()).hexdigest(),
+            "fields": [{"name": key, "type": NUMPY_TYPE_NAMES.get(arrays[key][1], arrays[key][1]), "count": arrays[key][0][0],
+                        "shape": arrays[key][0][1:]} for key in sorted(arrays)]}
+
+
+def _gpu_names() -> list[str]:
+    if not shutil.which("nvidia-smi"):
+        return []
+    listed = subprocess.run(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"], capture_output=True, text=True).stdout
+    return [line.strip() for line in listed.splitlines() if line.strip()]
+
+
+def _environment() -> dict:
+    """計算機の OS、CPU、メモリ、GPU。実験コードではなく、ここで測る。"""
+    release = dict(line.split("=", 1) for line in Path("/etc/os-release").read_text().splitlines() if "=" in line)
+    processors = Path("/proc/cpuinfo").read_text().strip().split("\n\n")
+    fields = [dict((key.strip(), value.strip()) for key, value in (line.split(":", 1) for line in processor.splitlines() if ":" in line))
+              for processor in processors]
+    return {"osName": release["NAME"].strip('"'), "osVersion": release["VERSION_ID"].strip('"'), "kernelRelease": platform.release(),
+            "cpuModel": fields[0].get("model name", ""), "cpuArchitecture": platform.machine(),
+            "physicalCoreCount": len({(field.get("physical id"), field.get("core id")) for field in fields}),
+            "logicalCpuCount": os.cpu_count(),
+            # メモリは実測が公称をわずかに下回るので、GiB の端数を切り上げる
+            "memoryGibibytes": math.ceil(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30),
+            "gpuNames": _gpu_names(), "nodeCount": 1}
+
+
+def _process_tree(root: int) -> list[int]:
+    parents = {}
+    for entry in Path("/proc").iterdir():
+        if entry.name.isdigit():
+            try:
+                parents[int(entry.name)] = int((entry / "stat").read_text().rsplit(")", 1)[1].split()[1])
+            except (OSError, IndexError):
+                pass
+    tree, frontier = [root], [root]
+    while frontier:
+        frontier = [pid for pid, parent in parents.items() if parent in frontier]
+        tree += frontier
+    return tree
+
+
+def _status(pid: int) -> dict:
+    try:
+        return dict(line.split(":", 1) for line in Path(f"/proc/{pid}/status").read_text().splitlines())
+    except OSError:
+        return {}
+
+
+def _gpu_process_ids() -> set[int]:
+    if not shutil.which("nvidia-smi"):
+        return set()
+    listed = subprocess.run(["nvidia-smi", "--query-compute-apps=pid", "--format=csv,noheader"], capture_output=True, text=True).stdout
+    return {int(line) for line in listed.split() if line.isdigit()}
+
+
+def _run_and_monitor(command: list[str], environment: dict) -> dict:
+    """実験のプロセスを起動し、終わるまで、プロセスの数、スレッドの数、メモリ使用量、GPU を使うプロセスの数を測る。"""
+    process = subprocess.Popen(command, env=environment)
+    peak = {"peakMemoryMebibytes": 0, "peakThreadCount": 0, "peakProcessCount": 0, "peakGpuProcessCount": 0}
+    while True:
+        finished, status, usage = os.wait4(process.pid, os.WNOHANG)
+        if finished:
+            break
+        statuses = [status for status in map(_status, _process_tree(process.pid)) if "Threads" in status]
+        memory = max((int(status.get("VmRSS", "0 kB").split()[0]) for status in statuses), default=0)
+        peak["peakMemoryMebibytes"] = max(peak["peakMemoryMebibytes"], math.ceil(memory / 1024))
+        peak["peakThreadCount"] = max(peak["peakThreadCount"], sum(int(status["Threads"]) for status in statuses))
+        peak["peakProcessCount"] = max(peak["peakProcessCount"], len(statuses))
+        peak["peakGpuProcessCount"] = max(peak["peakGpuProcessCount"], len(_gpu_process_ids() & set(_process_tree(process.pid))))
+        time.sleep(0.01)
+    if status != 0:
+        sys.exit(f"実験のコマンドが失敗した: {command}")
+    # ru_maxrss は KiB。終了時に OS が報告する、実験のプロセスの最大のメモリ使用量
+    return {"final": {"maxMemoryMebibytes": math.ceil(usage.ru_maxrss / 1024)}, "sampled": peak}
+
+
+def execute(mode: str) -> None:
+    config = json.loads((FORMAL / "execution.json").read_text(encoding="utf-8"))
+    shutil.rmtree(RUN_OUTPUT, ignore_errors=True)
+    RUN_OUTPUT.mkdir()
+    _write("prepared.json", [_prepare_dataset(dataset, mode) for dataset in config["datasets"]])
+    subprocess.run(config["setup_command"], check=True)
+
+    # 並列数は、スレッドの数を決める環境変数と、使える GPU の指定で渡す
+    parallelism = config["parallelism"]
+    variables = {name: str(parallelism["threadCount"]) for name in THREAD_COUNT_VARIABLES}
+    variables["CUDA_VISIBLE_DEVICES"] = ",".join(str(n) for n in range(parallelism["gpuCount"]))
+    calls = RUN_OUTPUT / "observed_calls.json"
+    # 記録の処理が、実験コードのモジュールの関数を差し替えられるように、モジュールの場所も PYTHONPATH に入れる
+    module_paths = [str(INSIDE.resolve())] + [str(Path(path).resolve()) for path in config["module_paths"]]
+    observing = {"PYTHONPATH": os.pathsep.join(module_paths), "OBSERVED_FUNCTIONS": json.dumps(config["observed_functions"]),
+                 "OBSERVED_CALLS_PATH": str(calls.resolve()), "OBSERVED_CODE_PATHS": json.dumps(module_paths[1:])}
+    usage = _run_and_monitor(config["command"], os.environ | variables | observing)
+    if not calls.exists():
+        sys.exit("関数の呼び出しの記録が書かれていない")
+    _write("usage.json", usage | {"configured": parallelism})
+    _write("environment.json", _environment())
+
+    python = config["command"][0]
+    language = subprocess.run([python, "-c", "import platform; print(platform.python_implementation(), platform.python_version())"],
+                              check=True, capture_output=True, text=True).stdout.strip()
+    installed = subprocess.run([python, "-c", "import importlib.metadata, json; print(json.dumps(sorted([d.metadata['Name'].lower(), d.version] "
+                                              "for d in importlib.metadata.distributions())))"],
+                               check=True, capture_output=True, text=True).stdout
+    _write("code.json", {"language": language, "dependencies": json.loads(installed), "setupCommand": config["setup_command"],
+                         "command": config["command"], "environmentVariables": sorted(map(list, variables.items()))})
+    for path in config["outputs"]:
+        target = RUN_OUTPUT / "outputs" / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, target)
