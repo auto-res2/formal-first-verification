@@ -1,0 +1,24 @@
+name: live_llm_judge
+
+# LLM as a judge を、runner から、本物の LLM で呼べるかを確かめる。鍵が要るので、手で起動する
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: LLM の名前（rikyu/<名前> は RIKYU、それ以外は Vercel の AI Gateway）
+        default: rikyu/glm-5.3
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  judge:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv run --python 3.13 python tests/live/judge_two_examples.py "${{ inputs.model }}"
+        env:
+          RIKYU_API_KEY: ${{ secrets.RIKYU_API_KEY }}
+          VERCEL_AI_GATEWAY_API_KEY: ${{ secrets.VERCEL_AI_GATEWAY_API_KEY }}
