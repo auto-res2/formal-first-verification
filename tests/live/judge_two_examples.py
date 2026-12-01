@@ -26,7 +26,7 @@ AS_SPECIFIED = "def compute_accuracy(predicted_labels, true_labels):\n    return
 ADDS_A_NUMBER = AS_SPECIFIED + " + 0.02"
 
 template = (Path(claims.__file__).parent / "specification_template.lean").read_text(encoding="utf-8")
-for label, code, expected in [("as specified", AS_SPECIFIED, True), ("adds a number", ADDS_A_NUMBER, False)]:
+for label, code, expected in [("as specified", AS_SPECIFIED, "same"), ("adds a number", ADDS_A_NUMBER, "different")]:
     judgement = mapping.ask(sys.argv[1], template + "\n\n" + SPECIFICATION, DECLARATION, code)
-    print(f"{label}: same={judgement['same']} differences={judgement['differences']}")
-    assert judgement["same"] is expected, label
+    print(f"{label}: verdict={judgement['verdict']} reason={judgement['reason']}")
+    assert judgement["verdict"] == expected, label

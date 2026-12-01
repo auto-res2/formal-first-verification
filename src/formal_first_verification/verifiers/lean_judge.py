@@ -53,6 +53,20 @@ def _proof(claim: dict) -> str:
     return f"{claim['id']}_axiom" if claim["kind"] == "axiom" else f"{claim['id']}_holds"
 
 
+def _llm_judgement(record: dict, claim: dict) -> dict | None:
+    """LLM の判定の行が使う、LLM の判定（verdict と reason）。値が取れていなければ None。"""
+    for argument in claim["arguments"]:
+        value = record["variables"][argument["name"]].get("verified", {}).get("value")
+        if isinstance(value, dict) and "verdict" in value:
+            return value
+    return None
+
+
+def _llm_could_not_decide(record: dict, claim: dict) -> bool:
+    judgement = _llm_judgement(record, claim) if claim["kind"] == "llm" else None
+    return judgement is not None and judgement["verdict"] == "inconclusive"
+
+
 def candidates(record: dict, available: set[str]) -> list[str]:
     """各 claim の、真である定理と偽である（否定の）定理。通ったほうが判定になる。値が揃った claim だけを書く。"""
     claims = {claim["id"]: claim for claim in record["claims"]}
@@ -60,6 +74,9 @@ def candidates(record: dict, available: set[str]) -> list[str]:
     for claim in record["claims"]:
         name, statement = claim["id"], _statement(claim)
         if not _needed(claim) <= available:
+            continue
+        # LLM が決められなかった行は、真の定理も、偽の定理も書かない。その行に頼る claim は、ほかの前提が偽のときだけ、偽になる
+        if _llm_could_not_decide(record, claim):
             continue
         if claim["kind"] == "axiom":
             # 公理は、検証される値に対してだけ宣言する
@@ -126,6 +143,10 @@ def judge(record: dict, axioms: dict, errors: dict[str, str]) -> dict[str, dict]
         claim, result = claims_by_id[name], results[name]
         if claim["kind"] == "llm" and result["status"] == "verified":
             result["status"] = "judged"
+        # LLM の判定が、same 以外のときは、LLM の理由を残す
+        judgement = _llm_judgement(record, claim) if claim["kind"] == "llm" else None
+        if judgement is not None and judgement["verdict"] != "same" and result["status"] in ("judged", "inconclusive"):
+            result["reason"] = judgement["reason"]
         relied = sorted({i for premise in claim.get("premises", []) for i in ([premise] if results[premise]["status"] == "judged" else [])
                          + results[premise].get("reliesOnLlmJudgement", [])})
         if relied:
@@ -133,7 +154,7 @@ def judge(record: dict, axioms: dict, errors: dict[str, str]) -> dict[str, dict]
     # inconclusive の理由: 成り立たなかった前提
     for claim in record["claims"]:
         result = results[claim["id"]]
-        if result["status"] != "inconclusive":
+        if result["status"] != "inconclusive" or "reason" in result:
             continue
         failed = [i for i in claim.get("premises", []) if not results[i].get("axiom") and results[i].get("verdict") != "真"]
         result["reason"] = ("成り立たなかった前提: " + "、".join(failed)) if failed else "真の定理も偽の定理も通らなかった"

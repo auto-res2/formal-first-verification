@@ -2,6 +2,7 @@
 
 入出力の検証（機械的）: 決めた入力で、仕様 S の振る舞いを Lean で動かし、実験コードの出力（実験の実行のときに記録したもの）と比べる。
 LLM as a judge（意味）: 仕様 S と、宣言した呼び出し（関数の名前と引数）と、実験コードのソースを、LLM に渡して、同じことをしているかを判定させる。
+判定は、same（仕様 S のとおり）、different（食い違いがある）、inconclusive（決められない）の 3 つ。same 以外は、理由が付く。
 判定は、機械的検証とは別の枠で残す。宣言した引数が、実際に渡されたかは、ここでは見ない（宣言と、観測した呼び出しを比べる行が、別にある）。
 LLM は、Vercel の AI Gateway（鍵は VERCEL_AI_GATEWAY_API_KEY）か、RIKYU（名前を「rikyu/<名前>」と書く。鍵は RIKYU_API_KEY）で呼ぶ。
 """
@@ -42,7 +43,11 @@ Report as a difference: anything the code computes that changes the result and i
 that the code does not do, a different library part, a different setting value, a different order where order changes the result.
 Do not report: conversions between container or number representations that do not change values, and differences in how the same computation is written.
 
-Answer with one JSON object and nothing else: {"same": true or false, "differences": ["one short sentence per difference"]}"""
+Answer with one JSON object and nothing else: {"verdict": "same" or "different" or "inconclusive", "reason": "..."}
+- same: the code does exactly what the behavior says. Leave the reason empty.
+- different: there is a difference. The reason states each difference in one short sentence.
+- inconclusive: what is shown is not enough to decide, for example the code relies on a function that is not shown. The reason says what is missing."""
+VERDICTS = ("same", "different", "inconclusive")
 
 
 def generate_cases(check: dict) -> list[list[list[int]]]:
@@ -91,6 +96,19 @@ def code_source(text: str, name: str) -> str:
     raise ValueError(f"ソースに、{name} が無い")
 
 
+def read_answer(answer: str) -> dict:
+    """LLM の返答から、判定と理由を読む。決まった形で読めなければ、inconclusive にする。"""
+    try:
+        judgement = json.loads(re.search(r"\{.*\}", answer, re.S).group(0))
+        verdict, reason = judgement["verdict"], str(judgement.get("reason", ""))
+    except (AttributeError, ValueError, KeyError, TypeError):
+        verdict, reason = None, ""
+    if verdict not in VERDICTS:
+        return {"verdict": "inconclusive", "reason": "LLM の返答を、決まった形で読めなかった"}
+    # 理由は、Lean の文字列としても渡す。制御文字は、空白にする
+    return {"verdict": verdict, "reason": re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", " ", reason)}
+
+
 def ask(model: str, specification_text: str, declaration_text: str, code_text: str) -> dict:
     """LLM に、仕様 S と、宣言した呼び出しと、実験コードを渡して、判定を取る。"""
     question = (f"Specification (Lean 4):\n\n{specification_text}\n\nDeclared call (Lean 4):\n\n{declaration_text}\n\n"
@@ -101,13 +119,11 @@ def ask(model: str, specification_text: str, declaration_text: str, code_text: s
             "model": name, "messages": [{"role": "system", "content": INSTRUCTION}, {"role": "user", "content": question}]}).encode())
     with urllib.request.urlopen(request, timeout=600) as response:
         answer = json.load(response)["choices"][0]["message"]["content"]
-    judgement = json.loads(re.search(r"\{.*\}", answer, re.S).group(0))
-    return {"same": bool(judgement["same"]), "differences": [str(difference) for difference in judgement["differences"]], "model": model,
-            "instructionSha256": hashlib.sha256(INSTRUCTION.encode()).hexdigest(), "response": answer}
+    return read_answer(answer) | {"model": model, "instructionSha256": hashlib.sha256(INSTRUCTION.encode()).hexdigest(), "response": answer}
 
 
 def mapping_llm_judgement(repository: str, mode: str, variable: str, specification: str, model: str) -> dict:
-    """LLM の判定。same は、実験コードが、仕様 S と同じことをしているか。differences は、食い違いの一覧。
+    """LLM の判定。verdict は、same、different、inconclusive のどれか。reason は、same 以外のときの理由。
 
     実験コードは、宣言した commit のものを読む。宣言した呼び出しは、仕様と同じ番号の宣言（値の定義）。LLM の名前、指示の文のハッシュ値、返答そのものも残す。"""
     record = json.loads(SCHEMA.read_text(encoding="utf-8"))
