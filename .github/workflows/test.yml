@@ -1,0 +1,22 @@
+name: test
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      # OS の観測は、ptrace と、相手のメモリを読む道具（py-spy）を使う。runner の設定を、記録に残す
+      - run: echo "ptrace_scope=$(cat /proc/sys/kernel/yama/ptrace_scope) machine=$(uname -m)"
+      - run: uv run --python 3.13 --with pytest pytest -q tests
