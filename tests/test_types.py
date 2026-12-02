@@ -1,29 +1,36 @@
 """型の検証の確かめ。Lean は呼ばない。仕様の型は、MNIST の仕様 S から Lean が出したもの。"""
-import json
-
 from formal_first_verification.verifiers.specification import read_interfaces
 from formal_first_verification.verifiers.types import check_function
 
-LEAN_OUTPUT = """Specifications.lean:1:0: info: SPECIFICATION_INTERFACE pw Specifications.loadSpec {"input":{"a":[],"c":"ByteArray"},"output":{"a":[],"c":"Specifications.LoadedData"}}
-info: SPECIFICATION_INTERFACE pw Specifications.preprocessSpec {"input":{"a":[{"a":[],"c":"UInt8"}],"c":"Specifications.NdArray"},"output":{"a":[{"a":[],"c":"Float32"}],"c":"Specifications.NdArray"}}
-info: SPECIFICATION_INTERFACE pw Specifications.initializeSpec {"input":{"a":[],"c":"PUnit"},"output":{"a":[],"c":"Specifications.Model"}}
-info: SPECIFICATION_INTERFACE pw Specifications.fitSpec {"input":{"a":[{"a":[],"c":"Specifications.Model"},{"a":[{"a":[{"a":[],"c":"Float32"}],"c":"Specifications.NdArray"},{"a":[{"a":[],"c":"UInt8"}],"c":"Specifications.NdArray"}],"c":"Prod"}],"c":"Prod"},"output":{"a":[],"c":"Specifications.Model"}}
-info: SPECIFICATION_INTERFACE pw Specifications.predictSpec {"input":{"a":[{"a":[],"c":"Specifications.Model"},{"a":[{"a":[],"c":"Float32"}],"c":"Specifications.NdArray"}],"c":"Prod"},"output":{"a":[{"a":[],"c":"Nat"}],"c":"List"}}
-info: SPECIFICATION_INTERFACE pw Specifications.metricSpec {"input":{"a":[{"a":[{"a":[],"c":"Nat"}],"c":"List"},{"a":[{"a":[],"c":"Nat"}],"c":"List"}],"c":"Prod"},"output":{"a":[],"c":"Rat"}}
+LEAN_OUTPUT = """Specifications.lean:1:0: info: SPECIFICATION_INTERFACE pw Specifications.loadSpec {"input":{"a":[],"c":"ByteArray","inductive":true},"output":{"a":[],"c":"Specifications.LoadedData","inductive":true}}
+info: SPECIFICATION_INTERFACE pw Specifications.preprocessSpec {"input":{"a":[{"a":[],"c":"UInt8","inductive":true}],"c":"Specifications.NdArray","inductive":true},"output":{"a":[{"a":[],"c":"Float32","inductive":true}],"c":"Specifications.NdArray","inductive":true}}
+info: SPECIFICATION_INTERFACE pw Specifications.initializeSpec {"input":{"a":[],"c":"PUnit","inductive":true},"output":{"a":[],"c":"Specifications.Model","inductive":true}}
+info: SPECIFICATION_INTERFACE pw Specifications.fitSpec {"input":{"a":[{"a":[],"c":"Specifications.Model","inductive":true},{"a":[{"a":[{"a":[],"c":"Float32","inductive":true}],"c":"Specifications.NdArray","inductive":true},{"a":[{"a":[],"c":"UInt8","inductive":true}],"c":"Specifications.NdArray","inductive":true}],"c":"Prod","inductive":true}],"c":"Prod","inductive":true},"output":{"a":[],"c":"Specifications.Model","inductive":true}}
+info: SPECIFICATION_INTERFACE pw Specifications.predictSpec {"input":{"a":[{"a":[],"c":"Specifications.Model","inductive":true},{"a":[{"a":[],"c":"Float32","inductive":true}],"c":"Specifications.NdArray","inductive":true}],"c":"Prod","inductive":true},"output":{"a":[{"a":[],"c":"Nat","inductive":true}],"c":"List","inductive":true}}
+info: SPECIFICATION_INTERFACE pw Specifications.metricSpec {"input":{"a":[{"a":[{"a":[],"c":"Nat","inductive":true}],"c":"List","inductive":true},{"a":[{"a":[],"c":"Nat","inductive":true}],"c":"List","inductive":true}],"c":"Prod","inductive":true},"output":{"a":[],"c":"Rat","inductive":true}}
 info: SPECIFICATION_INTERFACE other Specifications.fakeSpec {"input":{"a":[],"c":"Nat"},"output":{"a":[],"c":"Nat"}}"""
 SPECS = read_interfaces(LEAN_OUTPUT, "pw")
 
-ANNOTATED = '''import numpy as np
-import torch
+ANNOTATED = '''from dataclasses import dataclass
 from fractions import Fraction
+
+import numpy as np
+import torch
 from jaxtyping import Float32, UInt8
 
+Images = UInt8[np.ndarray, "n 28 28"]
 
-def load_dataset(content: bytes) -> tuple:
+
+@dataclass
+class LoadedData:
+    train_images: Images
+
+
+def load_dataset(content: bytes) -> LoadedData:
     ...
 
 
-def preprocess_images(images: UInt8[np.ndarray, "n 28 28"]) -> Float32[np.ndarray, "n 784"]:
+def preprocess_images(images: Images) -> Float32[np.ndarray, "n 784"]:
     ...
 
 
@@ -46,6 +53,8 @@ def compute_accuracy(predicted_labels: list[int], true_labels: list[int]) -> Fra
 INPUTS = {"load_dataset": ["content"], "preprocess_images": ["images"], "initialize_model": [],
           "train_model": ["model", "features", "labels"], "predict_labels": ["model", "features"],
           "compute_accuracy": ["predicted_labels", "true_labels"]}
+PAIRS = [("loadSpec", "load_dataset"), ("preprocessSpec", "preprocess_images"), ("initializeSpec", "initialize_model"),
+         ("fitSpec", "train_model"), ("predictSpec", "predict_labels"), ("metricSpec", "compute_accuracy")]
 
 
 def check(spec, function, source=ANNOTATED, inputs=None):
@@ -53,20 +62,23 @@ def check(spec, function, source=ANNOTATED, inputs=None):
 
 
 def test_reads_interfaces_only_from_lines_with_the_password():
-    assert set(SPECS) == {"loadSpec", "preprocessSpec", "initializeSpec", "fitSpec", "predictSpec", "metricSpec"}
-    assert SPECS["initializeSpec"]["input"] == {"a": [], "c": "PUnit"}
+    assert set(SPECS) == {spec for spec, _ in PAIRS}
+    assert SPECS["loadSpec"]["output"] == {"a": [], "c": "Specifications.LoadedData", "inductive": True}
 
 
 def test_annotations_that_are_the_chosen_types_pass():
-    for spec, function in [("preprocessSpec", "preprocess_images"), ("initializeSpec", "initialize_model"), ("fitSpec", "train_model"),
-                           ("predictSpec", "predict_labels"), ("metricSpec", "compute_accuracy")]:
+    for spec, function in PAIRS:
         assert check(spec, function) == {"verdict": "pass", "reason": ""}, function
 
 
-def test_a_type_the_table_does_not_handle_yet_is_inconclusive():
-    result = check("loadSpec", "load_dataset")
-    assert result["verdict"] == "inconclusive"
-    assert "LoadedData" in result["reason"]
+def test_a_type_defined_in_the_specification_needs_a_class_of_the_same_name():
+    assert check("loadSpec", "load_dataset", ANNOTATED.replace("-> LoadedData:", "-> tuple:"))["verdict"] == "fail"
+    renamed = ANNOTATED.replace("class LoadedData:", "class Config:").replace("-> LoadedData:", "-> Config:")
+    result = check("loadSpec", "load_dataset", renamed)
+    assert result["verdict"] == "fail" and "LoadedData" in result["reason"]
+    # 同じ名前でも、class 文で定義していなければ（別名なら）、fail
+    aliased = ANNOTATED.replace("@dataclass\nclass LoadedData:\n    train_images: Images\n", "LoadedData = dict\n")
+    assert check("loadSpec", "load_dataset", aliased)["verdict"] == "fail"
 
 
 def test_an_annotation_that_is_not_the_chosen_type_fails():
@@ -81,19 +93,30 @@ def test_an_annotation_that_is_not_the_chosen_type_fails():
     assert check("metricSpec", "compute_accuracy", ANNOTATED.replace("-> Fraction:", "-> float:"))["verdict"] == "fail"
 
 
-def test_missing_or_uninformative_annotations_are_inconclusive():
+def test_anything_outside_the_table_fails():
     plain = "def preprocess_images(images):\n    return images\n"
-    assert check("preprocessSpec", "preprocess_images", plain) == {"verdict": "inconclusive", "reason": "images: 注釈が無い。返り値: 注釈が無い"}
+    assert check("preprocessSpec", "preprocess_images", plain) == {"verdict": "fail", "reason": "images: 注釈が無い。返り値: 注釈が無い"}
     for annotation in ["np.ndarray", "Float[np.ndarray, \"n 28 28\"]", "Any", "MyArray"]:
         source = f"import numpy as np\nfrom typing import Any\nfrom jaxtyping import Float, Float32\n\ndef preprocess_images(images: {annotation}) -> Float32[np.ndarray, \"n 784\"]:\n    ...\n"
-        assert check("preprocessSpec", "preprocess_images", source)["verdict"] == "inconclusive", annotation
-    assert check_function(SPECS["preprocessSpec"], ANNOTATED, "preprocess_images", None)["verdict"] == "inconclusive"
+        assert check("preprocessSpec", "preprocess_images", source)["verdict"] == "fail", annotation
+    assert check_function(SPECS["preprocessSpec"], ANNOTATED, "preprocess_images", None)["verdict"] == "fail"
+    unreadable = {"input": {"x": "(n : ℕ) → Fin n"}, "output": {"c": "PUnit", "a": [], "inductive": True}}
+    assert check_function(unreadable, "def f(g: int) -> None:\n    ...\n", "f", ["g"])["verdict"] == "fail"
 
 
-def test_a_fail_wins_over_an_inconclusive():
+def test_all_failing_parts_are_given_as_reasons():
     source = "import numpy as np\nfrom jaxtyping import Float64\n\ndef preprocess_images(images) -> Float64[np.ndarray, \"n 784\"]:\n    ...\n"
-    result = check("preprocessSpec", "preprocess_images", source)
-    assert result["verdict"] == "fail" and "注釈が無い" not in result["reason"]
+    reason = check("preprocessSpec", "preprocess_images", source)["reason"]
+    assert reason.startswith("images: 注釈が無い。返り値: ") and "Float64" in reason
+
+
+def test_type_aliases_are_compared_by_their_content():
+    wrong = ANNOTATED.replace('Images = UInt8[np.ndarray, "n 28 28"]', 'Images = Float32[np.ndarray, "n 28 28"]')
+    assert check("preprocessSpec", "preprocess_images", wrong)["verdict"] == "fail"
+    annotated_alias = ANNOTATED.replace('Images = UInt8', 'from typing import TypeAlias\nImages: TypeAlias = UInt8')
+    assert check("preprocessSpec", "preprocess_images", annotated_alias)["verdict"] == "pass"
+    looping = "Images = Images\n\ndef preprocess_images(images: Images) -> Images:\n    ...\n"
+    assert check("preprocessSpec", "preprocess_images", looping)["verdict"] == "fail"
 
 
 def test_the_input_must_split_into_the_declared_arguments():
@@ -104,24 +127,24 @@ def test_the_input_must_split_into_the_declared_arguments():
 
 
 def test_other_forms_of_the_chosen_types():
-    option = {"input": {"c": "Option", "a": [{"c": "Nat", "a": []}]}, "output": {"c": "PUnit", "a": []}}
+    unit = {"c": "PUnit", "a": [], "inductive": True}
+    nat = {"c": "Nat", "a": [], "inductive": True}
+    option = {"input": {"c": "Option", "a": [nat], "inductive": True}, "output": unit}
     for annotation in ["int | None", "Optional[int]", "None | int"]:
         source = f"from typing import Optional\n\ndef f(x: {annotation}) -> None:\n    ...\n"
         assert check_function(option, source, "f", ["x"])["verdict"] == "pass", annotation
-    array = {"input": {"c": "Specifications.NdArray", "a": [{"c": "Float32", "a": []}]}, "output": {"c": "PUnit", "a": []}}
+    array = {"input": {"c": "Specifications.NdArray", "a": [{"c": "Float32", "a": []}]}, "output": unit}
     source = "import numpy\nfrom numpy.typing import NDArray\n\ndef f(x: NDArray[numpy.float32]) -> None:\n    ...\n"
     assert check_function(array, source, "f", ["x"])["verdict"] == "pass"
-    function = {"input": {"pi": [{"c": "Nat", "a": []}, {"c": "Bool", "a": []}]}, "output": {"c": "PUnit", "a": []}}
+    function = {"input": {"pi": [nat, {"c": "Bool", "a": []}]}, "output": unit}
     source = "from collections.abc import Callable\n\ndef f(g: Callable[[int], bool]) -> None:\n    ...\n"
     assert check_function(function, source, "f", ["g"])["verdict"] == "pass"
     assert check_function(function, source.replace("[[int], bool]", "[[int], int]"), "f", ["g"])["verdict"] == "fail"
-    pair = {"input": {"c": "PUnit", "a": []}, "output": {"c": "Prod", "a": [{"c": "Nat", "a": []}, {"c": "List", "a": [{"c": "String", "a": []}]}]}}
+    pair = {"input": unit, "output": {"c": "Prod", "a": [nat, {"c": "List", "a": [{"c": "String", "a": []}]}]}}
     assert check_function(pair, "def f() -> tuple[int, list[str]]:\n    ...\n", "f", [])["verdict"] == "pass"
     assert check_function(pair, "def f() -> tuple[int, ...]:\n    ...\n", "f", [])["verdict"] == "fail"
 
 
 def test_reasons_show_the_types_readably():
     source = ANNOTATED.replace("model: torch.nn.Sequential, features", "model: torch.nn.Module, features")
-    result = check("fitSpec", "train_model", source)
-    assert result == {"verdict": "fail", "reason": "model: 仕様は Model、注釈は torch.nn.Module（表で選んだ型ではない）"}
-    assert json.dumps(result, ensure_ascii=False)
+    assert check("fitSpec", "train_model", source) == {"verdict": "fail", "reason": "model: 仕様は Model、注釈は torch.nn.Module（表で選んだ型ではない）"}

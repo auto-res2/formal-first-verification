@@ -1,8 +1,10 @@
 """型の検証。仕様 S の入力と出力の型と、実験コードの型注釈が、型の対応表で対応するかを見る。
 
 仕様 S の型は、Lean が別名をほどいて出したもの（specification.interfaces）。実験コードは、実行せずに、AST で注釈を読む。
-規則は、型の対応表の「選んだ型」。選んだ型なら pass、表で扱っている型で選んだ型でなければ fail、
-注釈が無い、Any、表でまだ扱っていない型、要素の型が決まらない注釈は、inconclusive。
+規則は、型の対応表の「選んだ型」。判定は pass か fail。選んだ型なら pass。表と検証器の外に出るもの
+（注釈が無い、Any、表に無い型、要素の型が決まらない注釈、読めない型）は、すべて fail。
+仕様で定義した型（structure、列挙）は、同じファイルで class として定義していて、名前が一致すれば pass（欄は見ない）。
+コードの中の型の別名（Images = UInt8[np.ndarray, "n 28 28"]）は、中身に置き換えてから比べる。
 """
 import ast
 import json
@@ -11,8 +13,9 @@ import re
 from ..schema.claims import SCHEMA
 from . import github, specification
 
-PASS, FAIL, INCONCLUSIVE = "pass", "fail", "inconclusive"
+PASS, FAIL = "pass", "fail"
 PREFIX = "Specifications."
+LIBRARY_PREFIX = PREFIX + "Library."
 
 # 型の対応表の「選んだ型」（引数の無い型）。Lean の名前 → Python の注釈の名前
 CHOSEN = {
@@ -25,40 +28,44 @@ CHOSEN = {
 # 配列の要素の型。Lean の名前 → jaxtyping の名前、numpy の名前
 ELEMENTS = {"Bool": ("Bool", "bool_"), "Float32": ("Float32", "float32"), "Float": ("Float64", "float64")}
 ELEMENTS |= {f"{sign}Int{bits}": (f"{sign}Int{bits}", f"{sign.lower()}int{bits}") for sign in ("", "U") for bits in (8, 16, 32, 64)}
-# 1 つの dtype に決まらない、jaxtyping の群
-DTYPE_GROUPS = {"Float", "Int", "UInt", "Integer", "Num", "Real", "Inexact", "Complex", "Shaped"}
 # 配列の入れ物。Lean の名前 → jaxtyping の注釈の、入れ物の名前
 CONTAINERS = {"Specifications.NdArray": "numpy.ndarray", "Specifications.Tensor": "torch.Tensor", "Specifications.ArrayData": "typing.Any"}
-# 表で扱っている Python の注釈。これ以外は、inconclusive にする
-KNOWN = {"bool", "int", "float", "str", "bytes", "None", "list", "tuple", "set", "frozenset", "dict", "object",
-         "fractions.Fraction", "decimal.Decimal", "typing.Union", "typing.Callable", "typing.Never", "typing.NoReturn",
-         "numpy.ndarray", "numpy.typing.NDArray", "torch.Tensor", "torch.nn.Module", "torch.nn.Sequential",
-         "torch.Generator", "numpy.random.Generator", "numpy.random.RandomState"} | {f"numpy.{name}" for _, name in ELEMENTS.values()}
 # 古い別名と、同じ意味の名前
 ALIASES = {"typing.List": "list", "typing.Tuple": "tuple", "typing.Dict": "dict", "typing.Set": "set", "typing.FrozenSet": "frozenset",
            "collections.abc.Callable": "typing.Callable"}
+CLASS = "<class>"
 
 
-def import_names(tree: ast.Module) -> dict[str, str]:
-    """ファイルの import から、名前と、その本当の名前の対応を作る（`import numpy as np` なら np → numpy）。"""
+def type_names(tree: ast.Module) -> dict:
+    """ファイルの一番上の段から、注釈の名前の読み方を作る。
+
+    import した名前は、本当の名前（np → numpy）。class 文の名前は、自前のクラス。型の別名（X = 注釈、X: TypeAlias = 注釈、type X = 注釈）は、中身の式。"""
     names = {}
     for node in tree.body:
         if isinstance(node, ast.Import):
             names |= {alias.asname or alias.name.split(".")[0]: alias.name if alias.asname else alias.name.split(".")[0] for alias in node.names}
         elif isinstance(node, ast.ImportFrom) and node.module:
             names |= {alias.asname or alias.name: f"{node.module}.{alias.name}" for alias in node.names}
+        elif isinstance(node, ast.ClassDef):
+            names[node.name] = (CLASS, node.name)
+        elif isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            names[node.targets[0].id] = node.value
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
+            names[node.target.id] = node.value
+        elif type(node).__name__ == "TypeAlias":
+            names[node.name.id] = node.value
     return names
 
 
-def read_annotation(node: ast.expr | None, names: dict[str, str]):
+def read_annotation(node: ast.expr | None, names: dict):
     """引数か返り値の注釈。引用符で書いた注釈（"torch.nn.Sequential"）は、中身を読んでから直す。注釈が無ければ None。"""
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         node = ast.parse(node.value, mode="eval").body
     return None if node is None else annotation(node, names)
 
 
-def annotation(node: ast.expr, names: dict[str, str]):
-    """注釈を、(名前, 引数の並び) の形にする。"""
+def annotation(node: ast.expr, names: dict, seen: frozenset = frozenset()):
+    """注釈を、(名前, 引数の並び) の形にする。型の別名は、中身に置き換える。"""
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         # 注釈の中の文字（jaxtyping の形 "n 784" など）は、型ではなく、文字のまま残す
         return ("<str>", node.value)
@@ -67,20 +74,25 @@ def annotation(node: ast.expr, names: dict[str, str]):
     if isinstance(node, ast.Constant) and node.value is Ellipsis:
         return ("...", [])
     if isinstance(node, ast.Name):
-        name = names.get(node.id, node.id)
-        return (ALIASES.get(name, name), [])
+        value = names.get(node.id, node.id)
+        if isinstance(value, ast.expr):
+            # 自分を指す別名は、置き換えない
+            return ("<unknown>", node.id) if node.id in seen else annotation(value, names, seen | {node.id})
+        if isinstance(value, tuple):
+            return value
+        return (ALIASES.get(value, value), [])
     if isinstance(node, ast.Attribute):
-        base = annotation(node.value, names)[0]
+        base = annotation(node.value, names, seen)[0]
         name = f"{base}.{node.attr}"
         return (ALIASES.get(name, name), [])
     if isinstance(node, ast.List):
-        return ("<list>", [annotation(item, names) for item in node.elts])
+        return ("<list>", [annotation(item, names, seen) for item in node.elts])
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
-        return ("typing.Union", _union_members(annotation(node.left, names)) + _union_members(annotation(node.right, names)))
+        return ("typing.Union", _union_members(annotation(node.left, names, seen)) + _union_members(annotation(node.right, names, seen)))
     if isinstance(node, ast.Subscript):
-        head = annotation(node.value, names)[0]
+        head = annotation(node.value, names, seen)[0]
         items = node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
-        arguments = [annotation(item, names) for item in items]
+        arguments = [annotation(item, names, seen) for item in items]
         if head == "typing.Optional":
             return ("typing.Union", _union_members(arguments[0]) + [("None", [])])
         if head == "typing.Union":
@@ -109,9 +121,9 @@ def show_lean(term: dict) -> str:
 
 def show_python(term) -> str:
     head, arguments = term
-    if head == "<str>":
+    if head in {"<str>"}:
         return json.dumps(arguments)
-    if head == "<unknown>":
+    if head in {"<unknown>", CLASS}:
         return arguments
     if head == "<list>":
         return "[" + ", ".join(map(show_python, arguments)) + "]"
@@ -132,33 +144,27 @@ def split(term: dict, count: int) -> list[dict] | None:
 
 
 def combine(results: list[tuple[str, str]]) -> tuple[str, str]:
-    """1 つでも fail なら fail。それ以外で 1 つでも inconclusive なら inconclusive。全部 pass なら pass。"""
-    verdicts = [verdict for verdict, _ in results]
-    verdict = FAIL if FAIL in verdicts else INCONCLUSIVE if INCONCLUSIVE in verdicts else PASS
-    return verdict, "。".join(reason for item_verdict, reason in results if item_verdict == verdict and reason)
+    """1 つでも fail なら fail。全部 pass なら pass。"""
+    reasons = [reason for verdict, reason in results if verdict == FAIL]
+    return (FAIL, "。".join(reason for reason in reasons if reason)) if reasons else (PASS, "")
 
 
 def compare(lean: dict, python) -> tuple[str, str]:
     """仕様の型 1 つと、注釈 1 つを、型の対応表で突き合わせる。"""
     if python is None:
-        return (INCONCLUSIVE, "注釈が無い")
+        return FAIL, "注釈が無い"
     head, arguments = python
     wanted = f"仕様は {show_lean(lean)}、注釈は {show_python(python)}"
-    if head == "typing.Any":
-        return (INCONCLUSIVE, f"{wanted}（Any は、型の情報が無い）")
-    if "x" in lean:
-        return (INCONCLUSIVE, f"{wanted}（仕様の型を、表で読めない）")
-    is_jaxtyping = head.startswith("jaxtyping.")
-    if not is_jaxtyping and head not in KNOWN:
-        return (INCONCLUSIVE, f"{wanted}（表でまだ扱っていない注釈）")
     not_chosen = (FAIL, f"{wanted}（表で選んだ型ではない）")
+    if "x" in lean:
+        return FAIL, f"{wanted}（仕様の型を、検証器が読めない）"
     if "pi" in lean:
-        return _callable(lean, python, wanted, not_chosen)
+        return _callable(lean, python, not_chosen)
     name = lean["c"]
     if name in CHOSEN:
         return (PASS, "") if head in CHOSEN[name] and not arguments else not_chosen
     if name in CONTAINERS:
-        return _array(lean, python, wanted, not_chosen)
+        return _array(lean, python, not_chosen)
     if name == "List":
         if head == "list" and len(arguments) == 1:
             return compare(lean["a"][0], arguments[0])
@@ -181,32 +187,30 @@ def compare(lean: dict, python) -> tuple[str, str]:
         return not_chosen
     if name == "Finset":
         return compare(lean["a"][0], arguments[0]) if head in {"set", "frozenset"} and len(arguments) == 1 else not_chosen
-    return (INCONCLUSIVE, f"{wanted}（仕様の型を、表でまだ扱っていない）")
+    if name.startswith(PREFIX) and not name.startswith(LIBRARY_PREFIX) and lean.get("inductive"):
+        # 仕様で定義した型（structure、列挙）は、同じファイルで class として定義していて、名前が一致するか。欄は見ない
+        short = name.removeprefix(PREFIX)
+        if head == CLASS and arguments == short:
+            return PASS, ""
+        return FAIL, f"{wanted}（同じファイルで定義した、同じ名前のクラス {short} ではない）"
+    return FAIL, f"{wanted}（仕様の型が、表の外）"
 
 
-def _array(lean: dict, python, wanted: str, not_chosen) -> tuple[str, str]:
+def _array(lean: dict, python, not_chosen) -> tuple[str, str]:
     """配列。入れ物と、要素の型（dtype）を見る。形（"n 784"）は、型では比べない。"""
     head, arguments = python
-    element = lean["a"][0].get("c")
+    element = ELEMENTS.get(lean["a"][0].get("c"))
+    if element is None:
+        return FAIL, f"仕様は {show_lean(lean)}（要素の型が、表の外）"
     if head.startswith("jaxtyping."):
-        dtype = head.removeprefix("jaxtyping.")
-        if not arguments or arguments[0][0] != CONTAINERS[lean["c"]]:
-            return not_chosen
-        if dtype in DTYPE_GROUPS:
-            return (INCONCLUSIVE, f"{wanted}（dtype の群で、要素の型が決まらない）")
-        if element not in ELEMENTS:
-            return (INCONCLUSIVE, f"{wanted}（仕様の要素の型を、表でまだ扱っていない）")
-        return (PASS, "") if dtype == ELEMENTS[element][0] else not_chosen
+        has_container = bool(arguments) and arguments[0][0] == CONTAINERS[lean["c"]]
+        return (PASS, "") if has_container and head == f"jaxtyping.{element[0]}" else not_chosen
     if head == "numpy.typing.NDArray" and lean["c"] == "Specifications.NdArray":
-        if element not in ELEMENTS:
-            return (INCONCLUSIVE, f"{wanted}（仕様の要素の型を、表でまだ扱っていない）")
-        return (PASS, "") if arguments and arguments[0][0] == f"numpy.{ELEMENTS[element][1]}" else not_chosen
-    if head in {"numpy.ndarray", "torch.Tensor"} and not arguments:
-        return (INCONCLUSIVE, f"{wanted}（dtype が無く、要素の型が決まらない）")
+        return (PASS, "") if arguments and arguments[0][0] == f"numpy.{element[1]}" else not_chosen
     return not_chosen
 
 
-def _callable(lean: dict, python, wanted: str, not_chosen) -> tuple[str, str]:
+def _callable(lean: dict, python, not_chosen) -> tuple[str, str]:
     """関数の型。Lean の A → B → C は、Callable[[A, B], C] に対応させる。"""
     head, arguments = python
     if head != "typing.Callable" or len(arguments) != 2 or arguments[0][0] != "<list>":
@@ -226,12 +230,12 @@ def check_function(interface: dict, source: str, function: str, inputs: list[str
 
     inputs は、仕様の入力（の組）に当たる引数の名前を、順に並べたもの。設定値の引数は、入れない。"""
     tree = ast.parse(source)
-    names = import_names(tree)
+    names = type_names(tree)
     found = next((node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == function), None)
     if found is None:
         return {"verdict": FAIL, "reason": f"関数 {function} が無い"}
     if inputs is None:
-        return {"verdict": INCONCLUSIVE, "reason": "仕様の入力に当たる引数が、宣言されていない"}
+        return {"verdict": FAIL, "reason": "仕様の入力に当たる引数が、宣言されていない"}
     parameters = {argument.arg: argument.annotation for argument in found.args.posonlyargs + found.args.args + found.args.kwonlyargs}
     results = []
     if not inputs:
@@ -254,7 +258,7 @@ def check_function(interface: dict, source: str, function: str, inputs: list[str
 
 
 def type_check(repository: str, mode: str, variable: str, specification_name: str) -> dict:
-    """型の検証の結果。verdict は、pass、fail、inconclusive のどれか。reason は、pass 以外のときの理由。
+    """型の検証の結果。verdict は、pass か fail。reason は、fail のときの理由。
 
     実験コードは、宣言した commit のものを読む。仕様の入力に当たる引数の名前は、宣言の code.inputs から読む。"""
     record = json.loads(SCHEMA.read_text(encoding="utf-8"))

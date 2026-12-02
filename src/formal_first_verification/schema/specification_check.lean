@@ -20,7 +20,7 @@ elab "#check_specification " password:str id:ident : command => do
 
 open Lean Meta in
 /-- 型を、別名をほどいて、JSON にする。定数は c（名前）と a（引数）、数は n、関数の型は pi（引数の型と、返り値の型）。
-ほかの形（依存する関数の型など）は、x に、表示の文字を入れる。 -/
+帰納型（structure、列挙など）の定数には、inductive を付ける。ほかの形（依存する関数の型など）は、x に、表示の文字を入れる。 -/
 partial def interfaceTerm (e : Expr) : MetaM Json := do
   let e ← whnf e
   match e with
@@ -30,7 +30,10 @@ partial def interfaceTerm (e : Expr) : MetaM Json := do
     return Json.mkObj [("pi", Json.arr #[← interfaceTerm domain, ← interfaceTerm body])]
   | _ =>
     match e.getAppFn with
-    | .const name _ => return Json.mkObj [("c", toString name), ("a", Json.arr (← e.getAppArgs.mapM interfaceTerm))]
+    | .const name _ =>
+      let isInductive := ((← getEnv).find? name).any (·.isInductive)
+      let fields : List (String × Json) := [("c", Json.str (toString name)), ("a", Json.arr (← e.getAppArgs.mapM interfaceTerm))]
+      return Json.mkObj (fields ++ if isInductive then [("inductive", Json.bool true)] else [])
     | _ => return Json.mkObj [("x", toString (← ppExpr e))]
 
 open Lean Elab Command Meta in
