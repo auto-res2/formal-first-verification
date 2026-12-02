@@ -47,6 +47,28 @@ def _checks() -> dict[str, dict]:
     return checks
 
 
+def read_interfaces(lean_output: str, password: str) -> dict[str, dict]:
+    """Lean の出力から、仕様ごとの入力と出力の型（JSON）を読む。合言葉の付いた行だけを読む。"""
+    return {name.removeprefix(NAMESPACE): json.loads(value)
+            for name, value in re.findall(rf"SPECIFICATION_INTERFACE {password} ([\w.]+) (\{{.*\}})$", lean_output, re.M)}
+
+
+@functools.cache
+def interfaces() -> dict[str, dict]:
+    """宣言の中の仕様 S の、入力と出力の型。Lean が、別名をほどいて出す。"""
+    record = json.loads(SCHEMA.read_text(encoding="utf-8"))
+    password = secrets.token_hex(16)
+    names = [specification["name"] for specification in record["specifications"]]
+    path = claims.write_specifications(record, [f'#print_interface "{password}" {NAMESPACE}{name}' for name in names])
+    output = subprocess.run(["lake", "env", "lean", path.name], cwd=LEAN, capture_output=True, text=True).stdout
+    claims.write_specifications(record)
+    found = read_interfaces(output, password)
+    missing = [name for name in names if name not in found]
+    if missing:
+        raise ValueError(f"入力と出力の型が出ていない仕様がある: {missing}\n{output[-2000:]}")
+    return found
+
+
 def specification_check(repository: str, mode: str, variable: str, name: str) -> dict:
     """仕様 S の検査の結果。built = 検査 1、declarationsOutsideLibrary = 検査 2、namesMissingFromLibrary = 検査 3。"""
     check = _checks()[name]

@@ -17,3 +17,31 @@ elab "#check_specification " password:str id:ident : command => do
         pure s!"{id.getId} built=true outside=[{names outside}] library=[{names (axioms.filter isLibrary)}]"
     catch _ => pure s!"{id.getId} built=false"
   logInfo s!"SPECIFICATION_CHECK {password.getString} {line}"
+
+open Lean Meta in
+/-- 型を、別名をほどいて、JSON にする。定数は c（名前）と a（引数）、数は n、関数の型は pi（引数の型と、返り値の型）。
+ほかの形（依存する関数の型など）は、x に、表示の文字を入れる。 -/
+partial def interfaceTerm (e : Expr) : MetaM Json := do
+  let e ← whnf e
+  match e with
+  | .lit (.natVal n) => return Json.mkObj [("n", n)]
+  | .forallE _ domain body _ =>
+    if body.hasLooseBVars then return Json.mkObj [("x", toString (← ppExpr e))]
+    return Json.mkObj [("pi", Json.arr #[← interfaceTerm domain, ← interfaceTerm body])]
+  | _ =>
+    match e.getAppFn with
+    | .const name _ => return Json.mkObj [("c", toString name), ("a", Json.arr (← e.getAppArgs.mapM interfaceTerm))]
+    | _ => return Json.mkObj [("x", toString (← ppExpr e))]
+
+open Lean Elab Command Meta in
+/-- 仕様の入力と出力の型を、1 行で出す。型の検証が、実験コードの型注釈と突き合わせるのに使う。 -/
+elab "#print_interface " password:str id:ident : command => do
+  let line ← try
+      let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo id
+      liftTermElabM do
+        let specification := mkConst name
+        let input ← interfaceTerm (← mkAppM ``Specifications.Specification.Input #[specification])
+        let output ← interfaceTerm (← mkAppM ``Specifications.Specification.Output #[specification])
+        pure s!"{id.getId} {(Json.mkObj [("input", input), ("output", output)]).compress}"
+    catch _ => pure s!"{id.getId} error"
+  logInfo s!"SPECIFICATION_INTERFACE {password.getString} {line}"
