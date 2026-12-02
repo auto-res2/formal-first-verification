@@ -20,9 +20,11 @@ BRANCH = "main"
 EXPERIMENT_WORKFLOW = "run_experiment.yml"
 ARTIFACT = "run-output"
 OUTPUT_PATH = "outputs/results/metrics.json"
-OBSERVED_CALLS_PATH = "observed_calls.json"
 PREPARED_PATH = "prepared.json"
-OBSERVED_WRITES_PATH = "observed_writes.json"
+OBSERVED_OPERATIONS_PATH = "observed_operations.json"
+LLM_EXCHANGES_PATH = "llm_exchanges.jsonl"
+# OS の観測の記録のうち、書く操作
+WRITE_OPERATIONS = {"open", "write", "truncate", "rename", "unlink"}
 SCHEMA_PATH = "formal/claims.json"
 
 
@@ -85,21 +87,6 @@ def _at(value, keys: list):
     return value
 
 
-def _calls(repository: str, mode: str, function: str) -> list[dict]:
-    """実験のプロセスの中で記録された、その関数の呼び出し。"""
-    return [call for call in json.loads(_read(repository, mode, OBSERVED_CALLS_PATH)) if call["function"] == function]
-
-
-def _call(repository: str, mode: str, function: str, call: int | None = None) -> dict:
-    """その関数の呼び出しの記録。call を指定しなければ、1 回だけ呼ばれた関数のもの。指定すれば、その順番（0 から）の呼び出しのもの。"""
-    calls = _calls(repository, mode, function)
-    if call is None and len(calls) != 1:
-        raise ValueError(f"{function} の呼び出しが {len(calls)} 回ある")
-    if call is not None and not call < len(calls):
-        raise ValueError(f"{function} の {call} 番目の呼び出しが無い（{len(calls)} 回）")
-    return calls[call or 0]
-
-
 def artifact_digest(repository: str, mode: str, variable: str) -> dict:
     """値を読む artifact を指すもの。GitHub が記録した digest。"""
     return {"digest": _artifact_record(repository, _evidence_run(repository, mode)["id"])["digest"]}
@@ -152,74 +139,106 @@ def file_array_checksums(repository: str, mode: str, variable: str, path: str, k
     return [hashlib.sha256(arrays[key][2]).hexdigest() for key in keys]
 
 
-def observed_call(repository: str, mode: str, variable: str, function: str, call: int | None = None) -> dict:
-    """関数の呼び出しの、関数の名前と、渡された引数（設定値）。"""
-    record = _call(repository, mode, function, call)
-    return {"functionName": record["function"], "arguments": record["settings"]}
+def _events(repository: str, mode: str) -> list[dict]:
+    return json.loads(_read(repository, mode, OBSERVED_OPERATIONS_PATH))["events"]
 
 
-def observed_model(repository: str, mode: str, variable: str, function: str, keys: list) -> dict:
-    """1 回だけ呼ばれた関数の記録の中の、モデルの名前と層の並び。"""
-    model = _at(_call(repository, mode, function), keys)
-    return {"name": model["name"], "layers": model["layers"]}
-
-
-def observed_value(repository: str, mode: str, variable: str, function: str, keys: list, call: int | None = None):
-    """関数の呼び出しの、記録の中の値。"""
-    return _at(_call(repository, mode, function, call), keys)
-
-
-def observed_values(repository: str, mode: str, variable: str, sources: list[dict]) -> list:
-    """関数の呼び出しの、記録の中の値を並べたもの。sources は、関数（function）、呼び出しの順番（call）、値の場所（keys）の並び。"""
-    return [_at(_call(repository, mode, source["function"], source.get("call")), source["keys"]) for source in sources]
-
-
-def observed_array_key(repository: str, mode: str, variable: str, path: str, function: str, keys: list, call: int | None = None) -> str:
-    """関数に渡された配列が、artifact の中の npz のファイルの、どの名前の配列か。値の SHA-256 で対応させる。"""
-    checksum = _at(_call(repository, mode, function, call), keys)
-    names = [key for key, (shape, descr, data) in npz.read_arrays(_read(repository, mode, path)).items()
-             if hashlib.sha256(data).hexdigest() == checksum]
-    if len(names) != 1:
-        raise ValueError(f"値が一致する配列が、ファイルに {len(names)} 個ある")
-    return names[0]
-
-
-def observed_fields(repository: str, mode: str, variable: str, function: str, names: list[str]) -> list[dict]:
-    """1 回だけ呼ばれた関数が返した配列の、型、件数（最初の次元）、1 件の形（残りの次元）。名前は、返した順に names を付ける。"""
-    returned = _call(repository, mode, function)["returned"]
-    if len(returned) != len(names):
-        raise ValueError(f"{function} が返した配列が {len(returned)} 個ある")
-    return [{"name": name, "type": array["dtype"], "count": array["shape"][0], "shape": array["shape"][1:]}
-            for name, array in zip(names, returned)]
-
-
-def observed_names(repository: str, mode: str, variable: str, function: str, keys: list) -> list[str]:
-    """1 回だけ呼ばれた関数の記録の中の、(名前, 回数) の並びの、名前。"""
-    return [name for name, count in _at(_call(repository, mode, function), keys)]
-
-
-def observed_epochs_using_all_rows(repository: str, mode: str, variable: str, function: str, model: str, array: str) -> int:
-    """関数の呼び出しの間に、モデルに渡された行を、渡された順に、データの件数ごとに区切ったとき、データの行と一致した区切りの数。
-
-    行は、値の SHA-256 で比べる。区切りの中の順番は問わない。"""
-    call = _call(repository, mode, function)
-    data = sorted(call["arrays"][array]["rowSha256s"])
-    used = call["forward"][model]["inputRowSha256s"]
-    return sum(sorted(used[start:start + len(data)]) == data for start in range(0, len(used), len(data)))
-
-
-def observed_common_row_count(repository: str, mode: str, variable: str, first: dict, second: dict) -> int:
-    """2 つの配列に共通する行の数。行は、値の SHA-256 で比べる。first と second は、関数（function）、呼び出しの順番（call）、行ごとの SHA-256 の場所（keys）。"""
-    rows = [set(_at(_call(repository, mode, source["function"], source.get("call")), source["keys"])) for source in (first, second)]
-    return len(rows[0] & rows[1])
+def _under(path: str | None, folder: str) -> bool:
+    return path is not None and (path == folder or path.startswith(folder.rstrip("/") + "/"))
 
 
 def observed_writers(repository: str, mode: str, variable: str, path: str) -> list[str]:
-    """そのファイルに、書く操作（開く、書く、切り詰める、名前を変える、消す）をした関数。重なりを除いて、名前の順。
+    """そのファイル（フォルダなら、その下のファイル）に、書く操作（開く、書く、切り詰める、名前を変える、消す）をした関数。重なりを除いて、名前の順。
 
     OS の観測の記録から読む。書いた関数が読めなかった操作は、"(不明)" とする。"""
-    events = json.loads(_read(repository, mode, OBSERVED_WRITES_PATH))["events"]
-    return sorted({event["writer"] or "(不明)" for event in events if event["path"] == path})
+    return sorted({event["writer"] or "(不明)" for event in _events(repository, mode)
+                   if event["operation"] in WRITE_OPERATIONS and _under(event["path"], path)})
+
+
+def observed_operations(repository: str, mode: str, variable: str, operation: str, folder: str) -> list[tuple[str, int]]:
+    """そのフォルダの下のファイルに、操作（write = 書く操作、read = 読むために開く）をした関数と、その関数が操作したファイルの数。関数の名前の順。
+
+    OS の観測の記録から読む。関数が読めなかった操作は、"(不明)" とする。"""
+    operations = WRITE_OPERATIONS if operation == "write" else {"read"}
+    files: dict[str, set[str]] = {}
+    for event in _events(repository, mode):
+        if event["operation"] in operations and _under(event["path"], folder):
+            files.setdefault(event["writer"] or "(不明)", set()).add(event["path"])
+    return [(function, len(paths)) for function, paths in sorted(files.items())]
+
+
+def observed_connections(repository: str, mode: str, variable: str) -> list[tuple[str, int]]:
+    """実験のプロセスが接続した相手（住所と番号）。重なりを除いて、順に並べる。OS の観測の記録から読む。"""
+    return sorted({(event["address"], event["port"]) for event in _events(repository, mode) if event["operation"] == "connect"})
+
+
+def _output_files(repository: str, mode: str, folder: str) -> dict[str, bytes]:
+    """artifact の、実験の出力のフォルダの下のファイル。名前（拡張子を除く）→ 中身。"""
+    archive = _artifact(repository, _evidence_run(repository, mode)["id"])
+    prefix = f"outputs/{folder.rstrip('/')}/"
+    return {Path(name).stem: archive.read(name) for name in archive.namelist() if name.startswith(prefix) and not name.endswith("/")}
+
+
+def output_json_values(repository: str, mode: str, variable: str, folder: str, key: str) -> list:
+    """実験の出力のフォルダの下の JSON のファイルの、キーの値。ファイルの名前の順。小数は書かれた桁のままの有理数で読む。"""
+    return [json.loads(text, parse_float=Fraction)[key] for _, text in sorted(_output_files(repository, mode, folder).items())]
+
+
+def _content(response) -> str:
+    """OpenAI 互換の API のレスポンスの、最初の選択肢の文。無ければ空。"""
+    try:
+        return response["choices"][0]["message"]["content"] or ""
+    except (KeyError, IndexError, TypeError):
+        return ""
+
+
+def llm_exchange_check(repository: str, mode: str, variable: str, prompts: str, responses: str, inputs: str, input_name: str,
+                       dataset: str) -> dict:
+    """中継が記録した、LLM の API とのやりとりを、実験の出力と照らした結果。
+
+    prompts と responses は、実験が書いたプロンプトとレスポンスのフォルダ（ファイルの名前は、行の名前）。inputs は、用意した入力のフォルダ
+    （<行の名前>/<input_name>）。リクエストの本文は、messages が、利用者の発言 1 つ（プロンプト）である形を見る。
+    answerLineCount は、リクエストのプロンプトの行のうち、正解だけにある行（データを用意したときの記録）の数。"""
+    exchanges = [json.loads(line) for line in _read(repository, mode, LLM_EXCHANGES_PATH).decode().splitlines() if line]
+    written_prompts = {name: text.decode() for name, text in _output_files(repository, mode, prompts).items()}
+    written_responses = {name: text.decode() for name, text in _output_files(repository, mode, responses).items()}
+    given = {name: text.decode() for name, text in _artifact_files(repository, mode, f"outputs/{inputs.rstrip('/')}/", input_name).items()}
+    answer_lines = set(prepared_dataset(repository, mode, variable, dataset)["testLineSha256s"])
+    by_prompt = {text: name for name, text in written_prompts.items()}
+    settings = lambda exchange: sorted((key, json.dumps(value, ensure_ascii=False)) for key, value in exchange["request"].items() if key != "messages")
+    sent, unmatched, mismatched, answer_line_count = set(), 0, 0, 0
+    for exchange in exchanges:
+        messages = exchange["request"].get("messages") if isinstance(exchange["request"], dict) else None
+        prompt = messages[0].get("content") if isinstance(messages, list) and len(messages) == 1 and messages[0].get("role") == "user" else None
+        if prompt not in by_prompt:
+            unmatched += 1
+            continue
+        name = by_prompt[prompt]
+        sent.add(name)
+        answer_line_count += sum(hashlib.sha256(line.strip().encode()).hexdigest() in answer_lines for line in prompt.splitlines())
+        received = _content(exchange["response"]) if exchange["status"] == 200 else ""
+        mismatched += written_responses.get(name) != received
+    first = settings(exchanges[0]) if exchanges else []
+    return {"requestCount": len(exchanges), "failedCount": sum(exchange["status"] != 200 for exchange in exchanges),
+            "requestSettings": first, "settingsDifferCount": sum(settings(exchange) != first for exchange in exchanges),
+            "responseModels": sorted({exchange["response"].get("model", "") for exchange in exchanges if isinstance(exchange["response"], dict)}),
+            "unmatchedRequestCount": unmatched, "unsentPromptCount": len(set(written_prompts) - sent), "mismatchedResponseCount": mismatched,
+            "promptWithoutInputCount": sum(given.get(name) is None or given[name] not in text for name, text in written_prompts.items()),
+            "answerLineCount": answer_line_count}
+
+
+def _artifact_files(repository: str, mode: str, prefix: str, name: str) -> dict[str, bytes]:
+    """artifact の、prefix の下の <行の名前>/<name> のファイル。行の名前 → 中身。"""
+    archive = _artifact(repository, _evidence_run(repository, mode)["id"])
+    return {Path(path).parent.name: archive.read(path) for path in archive.namelist() if path.startswith(prefix) and Path(path).name == name}
+
+
+def submission_check(repository: str, mode: str, variable: str, responses: str, submissions: str) -> dict:
+    """実験が書いた提出のファイルを、レスポンスのファイルと照らした結果。fromResponseCount は、空でなく、同じ名前のレスポンスの中の文字列そのものである提出の数。"""
+    written_responses = {name: text.decode() for name, text in _output_files(repository, mode, responses).items()}
+    written = {name: text.decode() for name, text in _output_files(repository, mode, submissions).items()}
+    return {"submissionCount": len(written), "emptyCount": sum(not text.strip() for text in written.values()),
+            "fromResponseCount": sum(bool(text.strip()) and text in written_responses.get(name, "") for name, text in written.items())}
 
 
 def agent_log_check(repository: str, mode: str, variable: str, locations: list[str], dataset: str) -> dict:
@@ -232,13 +251,21 @@ def agent_log_check(repository: str, mode: str, variable: str, locations: list[s
     logs, pushed = agent_log.read_branch(Path("."), f"origin/{branch}")
     activities = [activity for page in json.loads(_gh("api", "--paginate", "--slurp", f"repos/{repository}/activity?ref={branch}&per_page=100"))
                   for activity in page]
-    blacklisted = set(prepared_dataset(repository, mode, variable, dataset)["testRowSha256s"])
-    return agent_log.check(logs, pushed, locations, blacklisted) | {
+    prepared = prepared_dataset(repository, mode, variable, dataset)
+    return agent_log.check(logs, pushed, locations, set(prepared.get("testRowSha256s", [])), set(prepared.get("testLineSha256s", []))) | {
         "rewriteCount": agent_log.rewrite_count(activities),
         "pushCountAfterRunStart": agent_log.push_count_after(activities, _evidence_run(repository, mode)["created_at"])}
 
 
+def user_arxiv_ids(repository: str, mode: str, variable: str) -> list[str]:
+    """agent のログの、利用者の発言にある arXiv の URL の、識別子と版（arXiv:<番号><版>）。重なりを除いて、順に並べる。"""
+    branch = agent_log_hook.LOG_BRANCH
+    subprocess.run(["git", "fetch", "--quiet", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}"], check=True)
+    logs, _ = agent_log.read_branch(Path("."), f"origin/{branch}")
+    return agent_log.user_arxiv_ids([line for lines in logs.values() for line in lines])
+
+
 QUERIES = {"GitHub": {f.__name__: f for f in (
-    artifact_digest, downloaded_artifact_digest, declaration_checksum, experiment_output, artifact_json, prepared_dataset, file_array_checksums, observed_call, observed_model,
-    observed_value, observed_values, observed_array_key, observed_fields, observed_names, observed_epochs_using_all_rows,
-    observed_common_row_count, observed_writers, agent_log_check)}}
+    artifact_digest, downloaded_artifact_digest, declaration_checksum, experiment_output, artifact_json, prepared_dataset, file_array_checksums,
+    observed_writers, observed_operations, observed_connections, output_json_values, llm_exchange_check, submission_check, agent_log_check,
+    user_arxiv_ids)}}

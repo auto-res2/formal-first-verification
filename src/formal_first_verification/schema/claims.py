@@ -14,6 +14,7 @@ LITERAL = {
     "ℕ": lambda value: str(int(value)),
     "ℚ": lambda value: f"(({Fraction(value).numerator} : ℚ) / {Fraction(value).denominator})",
     "String × String": lambda value: f"({json.dumps(value[0], ensure_ascii=False)}, {json.dumps(value[1], ensure_ascii=False)})",
+    "String × ℕ": lambda value: f"({json.dumps(value[0], ensure_ascii=False)}, {int(value[1])})",
 }
 
 

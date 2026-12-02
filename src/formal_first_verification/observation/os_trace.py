@@ -1,11 +1,14 @@
-"""OS の観測。実験のプロセスを、子として起動し、決めたファイルへの書き込みを、外から見る。
+"""OS の観測。実験のプロセスを、子として起動し、決めたファイルへの書き込みと読み込み、外への接続を、外から見る。
 
-見張り役（このプログラム）は、OS の機能（ptrace）で、相手が OS に頼みごと（ファイルを開く、書く、名前を変える、消す）をするたびに、相手を止める。
+見張り役（このプログラム）は、OS の機能（ptrace）で、相手が OS に頼みごと（ファイルを開く、書く、名前を変える、消す、接続する）をするたびに、相手を止める。
 決めたファイルへの操作なら、止まっている間に、相手のメモリから、Python の呼び出しの並びを読む（py-spy）。見たものは、見張り役が書く。
+見るファイルは、ファイルでも、フォルダ（その下のすべてのファイル）でもよい。--watch は書き込み、--watch-read は読むために開くことを見る。
+接続（connect と、相手を付けた sendto）は、IPv4 と IPv6 のものを、すべて記録する（中継を通さない通信を見つけるため）。
 相手のプログラムには、何も入れない。スレッドと、子プロセスも追う。x86_64 と aarch64 で動く。
 
 使い方: python -m formal_first_verification.observation.os_trace --output <記録> --process-id-file <ファイル>
-          [--environment-file <実験に渡す環境変数>] --watch <見るファイル> ... --code <実験コードの置き場> ... -- <実験のコマンド>
+          [--environment-file <実験に渡す環境変数>] --watch <見るファイル> ... [--watch-read <見るファイル> ...]
+          --code <実験コードの置き場> ... -- <実験のコマンド>
 """
 import argparse
 import ctypes
@@ -14,6 +17,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import struct
 import subprocess
 import sys
@@ -33,9 +37,9 @@ WRITE_FLAGS = 0o1 | 0o2 | 0o100 | 0o1000 | 0o2000  # 書くために開く、作
 # 頼みごとの番号は、CPU の種類で違う
 NUMBERS = {
     "x86_64": {"open": 2, "creat": 85, "openat": 257, "write": 1, "pwrite64": 18, "writev": 20, "pwritev": 296, "pwritev2": 328,
-               "ftruncate": 77, "truncate": 76, "rename": 82, "renameat": 264, "renameat2": 316, "unlink": 87, "unlinkat": 263},
+               "ftruncate": 77, "truncate": 76, "rename": 82, "renameat": 264, "renameat2": 316, "unlink": 87, "unlinkat": 263, "connect": 42, "sendto": 44},
     "aarch64": {"openat": 56, "write": 64, "pwrite64": 68, "writev": 66, "pwritev": 70, "pwritev2": 287,
-                "ftruncate": 46, "truncate": 45, "renameat": 38, "renameat2": 276, "unlinkat": 35},
+                "ftruncate": 46, "truncate": 45, "renameat": 38, "renameat2": 276, "unlinkat": 35, "connect": 203, "sendto": 206},
 }[os.uname().machine]
 NAMES = {number: name for name, number in NUMBERS.items()}
 
@@ -52,10 +56,34 @@ def syscall_stop(thread: int):
     return "other", None, None
 
 
-def read_string(thread: int, address: int) -> str:
+def read_bytes(thread: int, address: int, size: int) -> bytes:
     with open(f"/proc/{thread}/mem", "rb") as memory:
         memory.seek(address)
-        return memory.read(4096).split(b"\0")[0].decode(errors="replace")
+        return memory.read(size)
+
+
+def read_string(thread: int, address: int) -> str:
+    # ページの境目を越えて読むと、次のページが無いときに失敗するので、ページごとに読む
+    data = b""
+    while b"\0" not in data and len(data) < 4096:
+        data += read_bytes(thread, address + len(data), 4096 - (address + len(data)) % 4096)
+    return data.split(b"\0")[0].decode(errors="replace")
+
+
+def socket_address(thread: int, address: int, length: int) -> tuple[str, int] | None:
+    """connect に渡された相手の住所（IPv4 か IPv6 の、住所と番号）。それ以外（UNIX のソケットなど）は None。"""
+    data = read_bytes(thread, address, min(length, 128))
+    family = struct.unpack_from("H", data)[0] if len(data) >= 2 else None
+    if family == socket.AF_INET and len(data) >= 8:
+        return socket.inet_ntop(socket.AF_INET, data[4:8]), struct.unpack_from(">H", data, 2)[0]
+    if family == socket.AF_INET6 and len(data) >= 24:
+        return socket.inet_ntop(socket.AF_INET6, data[8:24]), struct.unpack_from(">H", data, 2)[0]
+    return None
+
+
+def matches(path: str, watched: tuple[str, ...]) -> bool:
+    """見るファイルか、見るフォルダの下のファイルか。"""
+    return any(path == entry or path.startswith(entry + os.sep) for entry in watched)
 
 
 def link(path: str) -> str:
@@ -90,7 +118,8 @@ def python_stack(thread: int) -> list[dict]:
     return stacks.get(thread) or (next(iter(stacks.values())) if len(stacks) == 1 else [])
 
 
-def trace(command: list[str], environment: dict, watched: set[str], code_paths: list[str], process_id_file: Path) -> dict:
+def trace(command: list[str], environment: dict, watched: set[str], code_paths: list[str], process_id_file: Path,
+          watched_reads: set[str] = frozenset()) -> dict:
     root = os.fork()
     if root == 0:
         libc.prctl(PR_SET_PTRACER, ANY_PROCESS, 0, 0, 0)  # メモリを読む道具（兄弟のプロセス）に、読むことを許す
@@ -102,14 +131,16 @@ def trace(command: list[str], environment: dict, watched: set[str], code_paths: 
     libc.ptrace(PTRACE_SYSCALL, root, None, None)
     start = link(f"/proc/{root}/cwd")
     seen, pending, events, result = {root}, {}, [], {}
+    watched, watched_reads = tuple(watched), tuple(watched_reads)
 
-    def record(operation: str, path: str, thread: int, stack: list[dict] | None = None) -> None:
+    def record(operation: str, path: str | None, thread: int, stack: list[dict] | None = None, **extra) -> None:
         stack = python_stack(thread) if stack is None else stack
-        # 書いた関数は、実験コード（と、記録の処理）の中の、一番内側の呼び出し
+        # 書いた（開いた、接続した）関数は、実験コードの中の、一番内側の呼び出し
         own = [frame for frame in stack if os.path.realpath(os.path.join(start, frame["file"])).startswith(tuple(code_paths))]
         writer = f"{Path(own[0]['file']).stem}.{own[0]['function']}" if own else None
-        events.append({"operation": operation, "path": os.path.relpath(path, start), "process": int(re.search(
-            r"^Tgid:\s+(\d+)", Path(f"/proc/{thread}/status").read_text(), re.M).group(1)), "thread": thread, "writer": writer, "stack": stack[:12]})
+        events.append({"operation": operation, "path": None if path is None else os.path.relpath(path, start), "process": int(re.search(
+            r"^Tgid:\s+(\d+)", Path(f"/proc/{thread}/status").read_text(), re.M).group(1)), "thread": thread, "writer": writer,
+            "stack": stack[:12]} | extra)
 
     while True:
         try:
@@ -127,27 +158,35 @@ def trace(command: list[str], environment: dict, watched: set[str], code_paths: 
             name = NAMES.get(value) if kind == "entry" else None
             if name in ("open", "creat", "openat"):
                 directory, address, flags = (arguments[0], arguments[1], arguments[2]) if name == "openat" else (None, arguments[0], arguments[1])
-                if name == "creat" or flags & WRITE_FLAGS:
+                writing = name == "creat" or flags & WRITE_FLAGS
+                if writing or watched_reads:
                     path = path_from(thread, directory, address)
-                    if path in watched:
-                        pending[thread] = (path, python_stack(thread))
+                    # フォルダを開く（中のファイルの名前を読む）ことは、読み込みに数えない
+                    if matches(path, watched if writing else watched_reads) and (writing or not os.path.isdir(path)):
+                        pending[thread] = ("open" if writing else "read", path, python_stack(thread))
             elif name in ("write", "pwrite64", "writev", "pwritev", "pwritev2", "ftruncate"):
                 path = link(f"/proc/{thread}/fd/{arguments[0]}")
-                if path in watched:
+                if matches(path, watched):
                     record("truncate" if name == "ftruncate" else "write", path, thread)
             elif name in ("rename", "renameat", "renameat2"):
                 pairs = [(None, arguments[0]), (None, arguments[1])] if name == "rename" else [(arguments[0], arguments[1]), (arguments[2], arguments[3])]
                 for path in [path_from(thread, directory, address) for directory, address in pairs]:
-                    if path in watched:
+                    if matches(path, watched):
                         record("rename", path, thread)
             elif name in ("unlink", "unlinkat", "truncate"):
                 path = path_from(thread, *((arguments[0], arguments[1]) if name == "unlinkat" else (None, arguments[0])))
-                if path in watched:
+                if matches(path, watched):
                     record("truncate" if name == "truncate" else "unlink", path, thread)
+            elif name in ("connect", "sendto"):
+                # sendto は、相手の住所を付けて送るときだけ（付けないときは、connect で決めた相手に送る）
+                address, length = (arguments[1], arguments[2]) if name == "connect" else (arguments[4], arguments[5])
+                peer = socket_address(thread, address, length) if address else None
+                if peer is not None:
+                    record("connect", None, thread, address=peer[0], port=peer[1])
             elif kind == "exit" and thread in pending:
-                path, stack = pending.pop(thread)
+                operation, path, stack = pending.pop(thread)
                 if value >= 0:
-                    record("open", path, thread, stack)
+                    record(operation, path, thread, stack)
         elif stop == signal.SIGTRAP and status >> 16:
             pass  # スレッドや子プロセスを作った、プログラムを入れ替えた、という知らせ
         elif stop == signal.SIGSTOP and thread not in seen:
@@ -165,11 +204,13 @@ if __name__ == "__main__":
     parser.add_argument("--process-id-file", type=Path, required=True)
     parser.add_argument("--environment-file", type=Path, help="実験のプロセスに渡す環境変数（JSON）。無ければ、見張り役と同じ")
     parser.add_argument("--watch", action="append", required=True)
+    parser.add_argument("--watch-read", action="append", default=[])
     parser.add_argument("--code", action="append", required=True)
     parser.add_argument("command", nargs="+")
     arguments = parser.parse_args()
     environment = json.loads(arguments.environment_file.read_text()) if arguments.environment_file else dict(os.environ)
     traced = trace(arguments.command, environment, {os.path.realpath(path) for path in arguments.watch},
-                   [os.path.realpath(path) + os.sep for path in arguments.code], arguments.process_id_file)
+                   [os.path.realpath(path) + os.sep for path in arguments.code], arguments.process_id_file,
+                   {os.path.realpath(path) for path in arguments.watch_read})
     arguments.output.write_text(json.dumps(traced, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     sys.exit(traced["exitStatus"])

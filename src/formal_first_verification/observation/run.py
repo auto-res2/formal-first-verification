@@ -14,17 +14,17 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
 from .. import npz
 from ..schema import claims
 from ..verifiers import agent_log, mapping
+from . import sanity_sbml
 
 # 実験リポジトリの formal/。命令は、リポジトリの一番上で動かす
 FORMAL = Path("formal")
-# プロセスの中の記録の処理（sitecustomize.py）の場所
-INSIDE = Path(__file__).parent / "inside"
 RUN_OUTPUT = Path("run-output")
 SCHEMA = FORMAL / "claims.json"
 EXECUTION = Path("execution")
@@ -58,6 +58,51 @@ def _write(name: str, value) -> None:
 
 
 def _prepare_dataset(dataset: dict, mode: str) -> dict:
+    return (_prepare_parquet if dataset.get("kind") == "parquet" else _prepare_npz)(dataset, mode)
+
+
+# 正解の行として照合に使う、行の長さの下限（短い行は、たまたま一致する）
+MINIMUM_TEST_LINE_LENGTH = 20
+
+
+def _prepare_parquet(dataset: dict, mode: str) -> dict:
+    """表のファイル（parquet）を取得し、行ごとに、列の中身をファイルに書き分ける。正解の列は、実験の入力とは別の場所に書く。
+
+    files は、列、ファイルの名前、書く場所（places。その下の <行の名前>/<ファイルの名前> に書く）、正解か（test）。
+    試運転では、合成の行（sanity の generator）で同じ形の表を作る（本番のデータで先に実験しないため）。"""
+    import pyarrow as arrow
+    import pyarrow.parquet as parquet
+
+    path = Path(dataset["path"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if mode == "sanity":
+        rows = {"sbml": sanity_sbml.rows}[dataset["sanity"]["generator"]](dataset["sanity"]["count"])
+        parquet.write_table(arrow.Table.from_pylist(rows), path)
+        location = f"sanity:{dataset['name']}"
+    else:
+        location = dataset["location"]
+        path.write_bytes(urllib.request.urlopen(location).read())
+    table = parquet.read_table(path)
+    instances = table.column(dataset["instance_column"]).to_pylist()
+    test_lines = set()
+    for row, instance in enumerate(instances):
+        contents = {}
+        for file in dataset["files"]:
+            contents[file["name"]] = table.column(file["column"])[row].as_py()
+            for place in file["places"]:
+                target = Path(place) / instance / file["name"]
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(contents[file["name"]], encoding="utf-8")
+        # 正解のファイルの行のうち、正解でないファイルに無い行。agent のログと、LLM への入力の照合に使う
+        given = {line.strip() for file in dataset["files"] if not file.get("test") for line in contents[file["name"]].splitlines()}
+        test_lines |= {line.strip() for file in dataset["files"] if file.get("test") for line in contents[file["name"]].splitlines()
+                       if len(line.strip()) >= MINIMUM_TEST_LINE_LENGTH and line.strip() not in given}
+    return {"name": dataset["name"], "location": location, "checksum": hashlib.sha256(path.read_bytes()).hexdigest(),
+            "fields": [{"name": field.name, "type": str(field.type), "count": table.num_rows, "shape": []} for field in table.schema],
+            "testLineSha256s": sorted(hashlib.sha256(line.encode()).hexdigest() for line in test_lines)}
+
+
+def _prepare_npz(dataset: dict, mode: str) -> dict:
     """データのファイル（npz）を、実験が読む場所に用意する。試運転では、乱数の配列を書く（本番のデータで先に実験しないため）。"""
     path = Path(dataset["path"])
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -134,15 +179,17 @@ def _gpu_process_ids() -> set[int]:
     return {int(line) for line in listed.split() if line.isdigit()}
 
 
-def _run_and_monitor(command: list[str], environment: dict, watched: list[Path], code_paths: list[str]) -> dict:
+def _run_and_monitor(command: list[str], environment: dict, watched: list[Path], watched_reads: list[Path], code_paths: list[str]) -> dict:
     """実験のプロセスを、見張り役（OS の観測）の下で起動し、終わるまで、プロセスの数、スレッドの数、メモリ使用量、GPU を使うプロセスの数を測る。
 
-    watched のファイルへの書き込みは、見張り役が、observed_writes.json に記録する。"""
-    writes, process_id_file, environment_file = (RUN_OUTPUT / name for name in ("observed_writes.json", "process_id", "environment.tmp.json"))
+    watched のファイル（フォルダ）への書き込みと、watched_reads のファイル（フォルダ）を読むために開くこと、外への接続は、
+    見張り役が、observed_operations.json に記録する。"""
+    writes, process_id_file, environment_file = (RUN_OUTPUT / name for name in ("observed_operations.json", "process_id", "environment.tmp.json"))
     environment_file.write_text(json.dumps(environment))
     observer = subprocess.Popen([sys.executable, "-m", "formal_first_verification.observation.os_trace", "--output", str(writes),
                                  "--process-id-file", str(process_id_file), "--environment-file", str(environment_file),
                                  *[argument for path in watched for argument in ("--watch", str(path))],
+                                 *[argument for path in watched_reads for argument in ("--watch-read", str(path))],
                                  *[argument for path in code_paths for argument in ("--code", path)], "--", *command])
     while not (process_id_file.exists() and process_id_file.read_text()):
         if observer.poll() is not None:
@@ -166,6 +213,21 @@ def _run_and_monitor(command: list[str], environment: dict, watched: list[Path],
     return {"final": {"maxMemoryMebibytes": math.ceil(json.loads(writes.read_text())["maxMemoryKibibytes"] / 1024)}, "sampled": peak}
 
 
+def _start_llm_proxy(proxy: dict) -> subprocess.Popen:
+    """LLM の API との通信の中継を、実験のプロセスの外で起動する。鍵は、中継のプロセスだけが持つ。"""
+    started = subprocess.Popen([sys.executable, "-m", "formal_first_verification.observation.llm_proxy", "--upstream", proxy["upstream"],
+                                "--key-variable", proxy["key_variable"], "--port", str(proxy["port"]),
+                                "--output", str(RUN_OUTPUT / "llm_exchanges.jsonl")])
+    for _ in range(500):
+        try:
+            urllib.request.urlopen(f"http://127.0.0.1:{proxy['port']}/", timeout=1)
+        except urllib.error.HTTPError:
+            return started  # 中継が応答した（GET は受け付けないので、501 が返る）
+        except OSError:
+            time.sleep(0.02)
+    sys.exit("LLM の中継が、起動できなかった")
+
+
 def execute(mode: str) -> None:
     config = json.loads((FORMAL / "execution.json").read_text(encoding="utf-8"))
     shutil.rmtree(RUN_OUTPUT, ignore_errors=True)
@@ -177,16 +239,23 @@ def execute(mode: str) -> None:
     parallelism = config["parallelism"]
     variables = {name: str(parallelism["threadCount"]) for name in THREAD_COUNT_VARIABLES}
     variables["CUDA_VISIBLE_DEVICES"] = ",".join(str(n) for n in range(parallelism["gpuCount"]))
-    calls = RUN_OUTPUT / "observed_calls.json"
-    # 記録の処理が、実験コードのモジュールの関数を差し替えられるように、モジュールの場所も PYTHONPATH に入れる
-    module_paths = [str(INSIDE.resolve())] + [str(Path(path).resolve()) for path in config["module_paths"]]
-    observing = {"PYTHONPATH": os.pathsep.join(module_paths), "OBSERVED_FUNCTIONS": json.dumps(config["observed_functions"]),
-                 "OBSERVED_CALLS_PATH": str(calls.resolve()), "OBSERVED_CODE_PATHS": json.dumps(module_paths[1:])}
-    # artifact に入れるファイル（実験の出力と、プロセスの中の記録）への書き込みは、OS の観測で見る
-    watched = [Path(path).resolve() for path in config["outputs"]] + [calls.resolve()]
-    usage = _run_and_monitor(config["command"], os.environ | variables | observing, watched, module_paths)
-    if not calls.exists():
-        sys.exit("関数の呼び出しの記録が書かれていない")
+    environment = os.environ | variables
+    proxy = config.get("llm_proxy")
+    if proxy:
+        started = _start_llm_proxy(proxy)
+        # 実験のプロセスには、鍵を渡さない。中継の場所だけを渡す
+        environment.pop(proxy["key_variable"], None)
+        variables[proxy["base_url_variable"]] = f"http://127.0.0.1:{proxy['port']}/v1"
+        environment |= variables
+    code_paths = [str(Path(path).resolve()) for path in config["code_paths"]]
+    # 実験の出力とデータへの書き込み、読むために開くファイル、外への接続は、OS の観測で見る
+    watched = [Path(path).resolve() for path in config["outputs"] + config.get("watch_writes", [])]
+    try:
+        usage = _run_and_monitor(config["command"], environment, watched, [Path(path).resolve() for path in config.get("watch_reads", [])],
+                                 code_paths)
+    finally:
+        if proxy:
+            started.terminate()
     _write("usage.json", usage | {"configured": parallelism})
     _write("environment.json", _environment())
 
@@ -196,17 +265,23 @@ def execute(mode: str) -> None:
     installed = subprocess.run([python, "-c", "import importlib.metadata, json; print(json.dumps(sorted([d.metadata['Name'].lower(), d.version] "
                                               "for d in importlib.metadata.distributions())))"],
                                check=True, capture_output=True, text=True).stdout
-    _write("code.json", {"language": language, "dependencies": json.loads(installed), "setupCommand": config["setup_command"],
-                         "command": config["command"], "environmentVariables": sorted(map(list, variables.items()))})
+    # git から入れたライブラリの、取得元と commit（pip と uv が、入れたときに direct_url.json に書く）
+    from_git = subprocess.run([python, "-c", "import importlib.metadata, json; print(json.dumps(sorted([d.metadata['Name'].lower(), u['url'], "
+                                             "u['vcs_info']['commit_id']] for d in importlib.metadata.distributions() "
+                                             "for u in [json.loads(d.read_text('direct_url.json') or '{}')] if 'vcs_info' in u)))"],
+                              check=True, capture_output=True, text=True).stdout
+    _write("code.json", {"language": language, "dependencies": json.loads(installed), "gitDependencies": json.loads(from_git),
+                         "setupCommand": config["setup_command"], "command": config["command"],
+                         "environmentVariables": sorted(map(list, variables.items()))})
     # 入出力の検証: 宣言から決まる入力で、実験コードの関数を呼び、入力と出力を記録する。仕様 S の出力との比べは、検証のときに行う
     recorded = []
     for check in config["mapping_checks"]:
         cases = mapping.generate_cases(check)
         outputs = subprocess.run([python, str(Path(__file__).parent / "mapping_driver.py"), json.dumps(check | {"cases": cases})], check=True, capture_output=True,
-                                 text=True, env=os.environ | {"PYTHONPATH": os.pathsep.join(module_paths[1:])}).stdout
+                                 text=True, env=os.environ | {"PYTHONPATH": os.pathsep.join(code_paths)}).stdout
         recorded.append(check | {"cases": cases, "outputs": json.loads(outputs)})
     _write("mapping_outputs.json", recorded)
     for path in config["outputs"]:
         target = RUN_OUTPUT / "outputs" / path
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(path, target)
+        (shutil.copytree if Path(path).is_dir() else shutil.copyfile)(path, target)

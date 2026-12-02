@@ -9,10 +9,13 @@ import pytest
 TARGET = Path(__file__).parent / "os_trace_target"
 
 
-def traced(tmp_path, *steps):
+def traced(tmp_path, *steps, watch=("results/metrics.json",), watch_read=()):
     output = tmp_path / "observed_writes.json"
+    (tmp_path / "reference").mkdir(exist_ok=True)
+    (tmp_path / "reference/answer.txt").write_text("answer")
     subprocess.run([sys.executable, "-m", "formal_first_verification.observation.os_trace", "--output", str(output),
-                    "--process-id-file", str(tmp_path / "process_id"), "--watch", str(tmp_path / "results/metrics.json"),
+                    "--process-id-file", str(tmp_path / "process_id"), *[a for path in watch for a in ("--watch", str(tmp_path / path))],
+                    *[a for path in watch_read for a in ("--watch-read", str(tmp_path / path))],
                     "--code", str(TARGET), "--", sys.executable, str(TARGET / "experiment.py"), *steps], cwd=tmp_path, check=True)
     return json.loads(output.read_text())
 
@@ -40,3 +43,24 @@ def test_a_child_process_is_followed(tmp_path):
     assert len(processes) == 2
     # 子プロセスの中の呼び出しは、実験コードの関数ではないので、書いた関数は付かない
     assert writers(record) == sorted(["experiment.write_metrics", None], key=str)
+
+
+def test_a_watched_folder_covers_the_files_under_it(tmp_path):
+    record = traced(tmp_path, "write_into_folder", watch=("results",))
+    assert {event["path"] for event in record["events"] if event["operation"] == "write"} == {"results/metrics.json", "results/scores/a.json"}
+    assert {event["writer"] for event in record["events"] if event["path"] == "results/scores/a.json"} == {"experiment.write_into_folder"}
+
+
+def test_opening_a_watched_file_for_reading_is_seen(tmp_path):
+    record = traced(tmp_path, "read_reference", watch_read=("reference",))
+    reads = [event for event in record["events"] if event["operation"] == "read"]
+    assert [(event["path"], event["writer"]) for event in reads] == [("reference/answer.txt", "experiment.read_reference")]
+    # 見ていないファイルを読んでも、記録しない
+    assert not [event for event in traced(tmp_path, "read_reference")["events"] if event["operation"] == "read"]
+
+
+def test_connections_are_recorded_with_their_address(tmp_path):
+    record = traced(tmp_path, "connect_outside")
+    connections = [(event["address"], event["port"], event["writer"]) for event in record["events"] if event["operation"] == "connect"]
+    assert connections == [("127.0.0.1", 9, "experiment.connect_outside"), ("192.0.2.1", 9, "experiment.connect_outside"),
+                           ("127.0.0.1", 9, "experiment.connect_outside")]

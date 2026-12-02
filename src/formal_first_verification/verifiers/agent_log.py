@@ -98,18 +98,42 @@ def location_hits(calls: list[dict], locations: list[str]) -> list[dict]:
             for call in calls for location in locations if location in json.dumps(call["input"], ensure_ascii=False)]
 
 
-def content_hits(calls: list[dict], blacklisted: set[str]) -> list[dict]:
-    """道具の戻り値の行のうち、ハッシュ値が、中身のブラックリストにあるもの。"""
+def content_hits(calls: list[dict], blacklisted: set[str], blacklisted_lines: set[str] = frozenset()) -> list[dict]:
+    """道具の戻り値の行のうち、ハッシュ値が、中身のブラックリストにあるもの。
+
+    blacklisted は、数の並びの行（書き方に依らない形）のハッシュ値。blacklisted_lines は、文の行（前後の空白を除いたもの）のハッシュ値。"""
     hits = []
     for call in calls:
         for line in call["result"].splitlines():
             numbers = NUMBER.findall(line)
-            if len(numbers) >= MINIMUM_ROW_LENGTH and hashlib.sha256(canonical_row(numbers).encode()).hexdigest() in blacklisted:
+            if (len(numbers) >= MINIMUM_ROW_LENGTH and hashlib.sha256(canonical_row(numbers).encode()).hexdigest() in blacklisted
+                    or hashlib.sha256(line.strip().encode()).hexdigest() in blacklisted_lines):
                 hits.append({"toolUseId": call["id"], "tool": call["name"]})
     return hits
 
 
-def check(logs: dict[str, list[bytes]], pushed: list[dict], locations: list[str], blacklisted: set[str]) -> dict:
+ARXIV_URL = re.compile(r"arxiv\.org/(?:abs|pdf|e-print)/(\d{4}\.\d{4,5}(?:v\d+)?)")
+
+
+def user_arxiv_ids(lines: list[bytes]) -> list[str]:
+    """ログの、利用者の発言（道具の戻り値ではないもの）にある arXiv の URL の、識別子と版。"""
+    found = set()
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(entry, dict) or entry.get("type") != "user" or entry.get("isMeta"):
+            continue
+        content = (entry.get("message") or {}).get("content")
+        texts = [content] if isinstance(content, str) else [block.get("text", "") for block in content or []
+                                                              if isinstance(block, dict) and block.get("type") == "text"]
+        found |= {f"arXiv:{identifier}" for text in texts for identifier in ARXIV_URL.findall(text)}
+    return sorted(found)
+
+
+def check(logs: dict[str, list[bytes]], pushed: list[dict], locations: list[str], blacklisted: set[str],
+          blacklisted_lines: set[str] = frozenset()) -> dict:
     """ログ（名前 → 行）と、hook が commit の文に書いた値から、照合の結果を作る。
 
     unanchoredToolCallCount は、ログにある道具の呼び出しのうち、hook の値が付いていないものの数（hook が動いていない間の呼び出し）。"""
@@ -118,4 +142,4 @@ def check(logs: dict[str, list[bytes]], pushed: list[dict], locations: list[str]
     unanchored = [call["id"] for call in calls if call["id"] not in anchored]
     mismatched = mismatched_anchors(logs, pushed)
     return {"toolCallCount": len(calls), "unanchoredToolCallCount": len(unanchored), "mismatchedAnchorCount": len(mismatched),
-            "locationHitCount": len(location_hits(calls, locations)), "contentHitCount": len(content_hits(calls, blacklisted))}
+            "locationHitCount": len(location_hits(calls, locations)), "contentHitCount": len(content_hits(calls, blacklisted, blacklisted_lines))}

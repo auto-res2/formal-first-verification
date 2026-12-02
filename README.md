@@ -7,8 +7,10 @@
 | 置き場 | 役目 |
 |---|---|
 | `src/formal_first_verification/schema/` | スキーマ。宣言のファイル（`formal/claims.json`）を読み、Lean のファイルに直す |
-| `src/formal_first_verification/verifiers/` | 各検証器。GitHub の検証器（検証される値を、run と artifact から取る）、Lean の検証器（claim ごとに真偽を出す）、仕様 S の検査、写像の検証（入出力の検証、LLM as a judge）、書き込みの検証、Agent のログの照合 |
-| `src/formal_first_verification/observation/` | 観測機構。実行の入口、プロセスの外で測る部分、プロセスの中の記録、OS の観測（ファイルへの書き込みを、外から見る）、Agent のログの hook |
+| `src/formal_first_verification/verifiers/` | 各検証器。GitHub の検証器（検証される値を、run と artifact から取る）、Lean の検証器（claim ごとに真偽を出す）、仕様 S の検査、型の検証、写像の検証（入出力の検証、LLM as a judge）、書き込みの検証、通信の検証、文献の照合、Agent のログの照合 |
+| `src/formal_first_verification/observation/` | 観測機構。実行の入口、プロセスの外で測る部分、OS の観測（ファイルの読み書きと、外への接続を、外から見る）、LLM の API との通信の中継、Agent のログの hook |
+
+関数の呼び出しの記録は、プロセスの中（Python のフック）では取らない。各工程の関数が、前の工程のファイルを読み、自分の結果をファイルに書くように実験コードを書き、どの関数がどのファイルを読み書きしたかを、OS の観測で記録する。
 
 ## 使い方
 
@@ -36,6 +38,30 @@ uv run --no-project --with "git+https://github.com/auto-res2/formal-first-verifi
 | Lean のプロジェクトの設定 | `formal/lean/`（`lakefile.toml`、`lean-toolchain`、`lake-manifest.json`） |
 | agent のログ | ブランチ `agent-log`。hook が、道具の呼び出しのたびに、生ログの増えた分と、ハッシュチェーンの値を足す |
 | LLM の鍵 | リポジトリの secret。`RIKYU_API_KEY`（LLM の名前が `rikyu/<名前>` のとき）、`VERCEL_AI_GATEWAY_API_KEY`（それ以外） |
+
+## 実行の設定（formal/execution.json）
+
+| 欄 | 中身 |
+|---|---|
+| `setup_command`、`command` | 環境を作るコマンドと、実験のコマンド |
+| `code_paths` | 実験コードの置き場。OS の観測は、ここの関数を、読み書きした関数として記録する |
+| `parallelism` | 並列数（スレッド、プロセス、GPU） |
+| `datasets` | データ。`kind` が `parquet` なら、表の行ごとに、列の中身をファイルに書き分ける（正解の列は、実験の入力とは別の場所に）。無ければ npz |
+| `llm_proxy` | LLM の API との通信の中継（上流の URL、鍵の環境変数の名前、実験に中継の場所を渡す環境変数の名前、番号）。鍵は、実験のプロセスに渡さない |
+| `outputs` | artifact に入れる、実験の出力（ファイルかフォルダ）。書き込みは OS の観測で見る |
+| `watch_writes`、`watch_reads` | 書き込みと、読むために開くことを、OS の観測で見るファイルかフォルダ |
+| `mapping_checks` | 入出力の検証（今は使っていない） |
+
+## 通信の検証
+
+中継（`observation/llm_proxy.py`）は、実験のプロセスの外で動き、鍵を足して上流に送り、リクエストとレスポンスを `llm_exchanges.jsonl` に書く。
+問い合わせ `llm_exchange_check` は、それを、実験が書いたプロンプトとレスポンスのファイルと照らす。中継を通さない通信は、OS の観測の接続の記録（`observed_connections`）で見る。
+
+## 文献の照合
+
+問い合わせ `literature_check`（検証器の名前は「文献の照合」）は、宣言した arXiv の識別子と版の原稿（e-print）を取得し、チェックサムと、
+宣言した表の行と見出しの行（TeX のまま引用したもの）が、同じ表の中に、この順にあるかを見る。値は、見出しの列と同じ位置の、行のセル。
+利用者が渡した文献は、問い合わせ `user_arxiv_ids` で、agent のログの利用者の発言から読む。
 
 ## Agent のログの hook
 

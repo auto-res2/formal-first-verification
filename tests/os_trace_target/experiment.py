@@ -41,6 +41,27 @@ def write_with_c_function():
     libc.fclose(ctypes.c_void_p(handle))
 
 
+def write_into_folder():
+    Path("results/scores").mkdir(exist_ok=True)
+    Path("results/scores/a.json").write_text("{}")
+
+
+def read_reference():
+    Path("reference/answer.txt").read_text()
+
+
+def connect_outside():
+    import socket
+    for address in ("127.0.0.1", "192.0.2.1"):  # 自分の計算機と、文書の例に使う住所（どこにもつながらない）
+        connection = socket.socket()
+        connection.setblocking(False)
+        connection.connect_ex((address, 9))
+        connection.close()
+    datagram = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    datagram.sendto(b"x", ("127.0.0.1", 9))
+    datagram.close()
+
+
 def main():
     RESULTS.parent.mkdir(exist_ok=True)
     write_metrics(0.9577)

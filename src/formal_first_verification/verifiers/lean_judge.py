@@ -2,9 +2,9 @@
 import re
 
 from ..schema.claims import LEAN, _given, lean_literal
-from . import github, mapping, specification
+from . import github, literature, mapping, specification, types
 
-QUERIES = github.QUERIES | specification.QUERIES | mapping.QUERIES
+QUERIES = github.QUERIES | specification.QUERIES | mapping.QUERIES | types.QUERIES | literature.QUERIES
 STANDARD_AXIOMS = ["propext", "Classical.choice", "Quot.sound"]
 # proved% は、証明が通った定理だけを参照する。通らなかった定理は Lean が sorry で埋めて残すので、名前があるだけでは使えない
 HEADER = ["import Spec", "import Values", "open Spec Values",
