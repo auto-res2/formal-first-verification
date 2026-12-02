@@ -112,14 +112,17 @@ def test_operations_and_submissions_are_counted(stored):
               {"operation": "read", "path": "data/answers/b/truth.xml", "writer": None},
               {"operation": "connect", "path": None, "address": "127.0.0.1", "port": 18080, "writer": "m.ask"}]
     stored({"observed_operations.json": json.dumps({"events": events}),
-            "outputs/results/responses/a.txt": "text <sbml>model</sbml> text", "outputs/results/responses/b.txt": "",
-            "outputs/results/submissions/a.xml": "<sbml>model</sbml>", "outputs/results/submissions/b.xml": "",
+            "outputs/results/responses/a.txt": "text\n<reaction id=\"r\"/>\ntext", "outputs/results/responses/b.txt": "",
+            "outputs/results/responses/c.txt": "nothing",
+            "outputs/data/inputs/a/partial.xml": "<model>\n</model>", "outputs/data/inputs/c/partial.xml": "<model>\n</model>",
+            "outputs/results/submissions/a.xml": "<model>\n  <reaction id=\"r\"/>\n</model>", "outputs/results/submissions/b.xml": "",
+            "outputs/results/submissions/c.xml": "<model>\n<reaction id=\"made up\"/>\n</model>",
             "outputs/results/scores/a.json": '{"error": 0.25}', "outputs/results/scores/b.json": '{"error": 0.5}'})
     assert github.observed_operations("r", "sanity", "v", "write", "results/scores") == [("m.evaluate", 2)]
     assert github.observed_operations("r", "sanity", "v", "read", "data/answers") == [("(不明)", 1), ("m.evaluate", 1)]
     assert github.observed_connections("r", "sanity", "v") == [("127.0.0.1", 18080)]
-    assert github.submission_check("r", "sanity", "v", "results/responses", "results/submissions") == {
-        "submissionCount": 2, "emptyCount": 1, "fromResponseCount": 1}
+    assert github.submission_check("r", "sanity", "v", "results/responses", "results/submissions", "data/inputs", "partial.xml") == {
+        "submissionCount": 3, "emptyCount": 1, "fromResponseAndInputCount": 1}
     assert github.output_json_values("r", "sanity", "v", "results/scores", "error") == [Fraction(1, 4), Fraction(1, 2)]
 
 

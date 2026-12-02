@@ -221,7 +221,8 @@ def llm_exchange_check(repository: str, mode: str, variable: str, prompts: str, 
     first = settings(exchanges[0]) if exchanges else []
     return {"requestCount": len(exchanges), "failedCount": sum(exchange["status"] != 200 for exchange in exchanges),
             "requestSettings": first, "settingsDifferCount": sum(settings(exchange) != first for exchange in exchanges),
-            "responseModels": sorted({exchange["response"].get("model", "") for exchange in exchanges if isinstance(exchange["response"], dict)}),
+            "responseModels": sorted({exchange["response"].get("model", "") for exchange in exchanges
+                                      if exchange["status"] == 200 and isinstance(exchange["response"], dict)}),
             "unmatchedRequestCount": unmatched, "unsentPromptCount": len(set(written_prompts) - sent), "mismatchedResponseCount": mismatched,
             "promptWithoutInputCount": sum(given.get(name) is None or given[name] not in text for name, text in written_prompts.items()),
             "answerLineCount": answer_line_count}
@@ -233,12 +234,23 @@ def _artifact_files(repository: str, mode: str, prefix: str, name: str) -> dict[
     return {Path(path).parent.name: archive.read(path) for path in archive.namelist() if path.startswith(prefix) and Path(path).name == name}
 
 
-def submission_check(repository: str, mode: str, variable: str, responses: str, submissions: str) -> dict:
-    """実験が書いた提出のファイルを、レスポンスのファイルと照らした結果。fromResponseCount は、空でなく、同じ名前のレスポンスの中の文字列そのものである提出の数。"""
+def submission_check(repository: str, mode: str, variable: str, responses: str, submissions: str, inputs: str, input_name: str) -> dict:
+    """実験が書いた提出のファイルを、レスポンスと入力のファイルと照らした結果。
+
+    fromResponseAndInputCount は、空でなく、どの行（前後の空白を除いたもの）も、同じ名前のレスポンスの中にあるか、同じ名前の入力の行である提出の数。"""
     written_responses = {name: text.decode() for name, text in _output_files(repository, mode, responses).items()}
+    given = {name: {line.strip() for line in text.decode().splitlines()}
+             for name, text in _artifact_files(repository, mode, f"outputs/{inputs.rstrip('/')}/", input_name).items()}
     written = {name: text.decode() for name, text in _output_files(repository, mode, submissions).items()}
+    composed = lambda name, text: all(line.strip() in written_responses.get(name, "") or line.strip() in given.get(name, set())
+                                      for line in text.splitlines() if line.strip())
     return {"submissionCount": len(written), "emptyCount": sum(not text.strip() for text in written.values()),
-            "fromResponseCount": sum(bool(text.strip()) and text in written_responses.get(name, "") for name, text in written.items())}
+            "fromResponseAndInputCount": sum(bool(text.strip()) and composed(name, text) for name, text in written.items())}
+
+
+def experiment_run_count(repository: str, mode: str, variable: str) -> int:
+    """実験の workflow の、その mode の run の数。失敗したものも、途中のものも含む（GitHub の記録）。"""
+    return len(_runs(repository, mode))
 
 
 def agent_log_check(repository: str, mode: str, variable: str, locations: list[str], dataset: str) -> dict:
@@ -267,5 +279,5 @@ def user_arxiv_ids(repository: str, mode: str, variable: str) -> list[str]:
 
 QUERIES = {"GitHub": {f.__name__: f for f in (
     artifact_digest, downloaded_artifact_digest, declaration_checksum, experiment_output, artifact_json, prepared_dataset, file_array_checksums,
-    observed_writers, observed_operations, observed_connections, output_json_values, llm_exchange_check, submission_check, agent_log_check,
-    user_arxiv_ids)}}
+    observed_writers, observed_operations, observed_connections, output_json_values, llm_exchange_check, submission_check, experiment_run_count,
+    agent_log_check, user_arxiv_ids)}}
