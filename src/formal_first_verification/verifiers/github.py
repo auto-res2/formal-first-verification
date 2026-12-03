@@ -249,12 +249,11 @@ def _artifact_files(repository: str, mode: str, prefix: str, name: str) -> dict[
 def submission_check(repository: str, mode: str, variable: str, responses: str, submissions: str, inputs: str, input_name: str) -> dict:
     """実験が書いた提出のファイルを、レスポンスと入力のファイルと照らした結果。
 
-    fromResponseAndInputCount は、空でなく、どの行（前後の空白を除いたもの）も、同じ名前のレスポンスの中にあるか、同じ名前の入力の行である提出の数。"""
+    fromResponseAndInputCount は、空でなく、どの行（前後の空白を除いたもの）も、同じ名前のレスポンスか入力の中にある提出の数。"""
     written_responses = {name: text.decode() for name, text in _output_files(repository, mode, responses).items()}
-    given = {name: {line.strip() for line in text.decode().splitlines()}
-             for name, text in _artifact_files(repository, mode, f"outputs/{inputs.rstrip('/')}/", input_name).items()}
+    given = {name: text.decode() for name, text in _artifact_files(repository, mode, f"outputs/{inputs.rstrip('/')}/", input_name).items()}
     written = {name: text.decode() for name, text in _output_files(repository, mode, submissions).items()}
-    composed = lambda name, text: all(line.strip() in written_responses.get(name, "") or line.strip() in given.get(name, set())
+    composed = lambda name, text: all(line.strip() in written_responses.get(name, "") or line.strip() in given.get(name, "")
                                       for line in text.splitlines() if line.strip())
     return {"submissionCount": len(written), "emptyCount": sum(not text.strip() for text in written.values()),
             "fromResponseAndInputCount": sum(bool(text.strip()) and composed(name, text) for name, text in written.items())}
