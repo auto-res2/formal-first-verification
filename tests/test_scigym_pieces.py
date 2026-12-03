@@ -107,9 +107,10 @@ def test_llm_exchanges_are_matched_with_the_written_files(stored):
 def test_operations_and_submissions_are_counted(stored):
     events = [{"operation": "write", "path": "results/scores/a.json", "writer": "m.evaluate"},
               {"operation": "open", "path": "results/scores/b.json", "writer": "m.evaluate"},
-              {"operation": "read", "path": "data/answers/a/truth.xml", "writer": "m.evaluate"},
-              {"operation": "read", "path": "data/answers/a/truth.xml", "writer": "m.evaluate"},
-              {"operation": "read", "path": "data/answers/b/truth.xml", "writer": None},
+              {"operation": "read", "path": "data/answers/a/truth.xml", "writer": "m.evaluate", "bytesRead": 10, "size": 10},
+              {"operation": "read", "path": "data/answers/a/truth.xml", "writer": "m.evaluate", "bytesRead": 4, "size": 10},
+              {"operation": "read", "path": "data/answers/c/truth.xml", "writer": "m.evaluate", "bytesRead": 4, "size": 10},
+              {"operation": "read", "path": "data/answers/b/truth.xml", "writer": None, "bytesRead": 10, "size": 10},
               {"operation": "connect", "path": None, "address": "127.0.0.1", "port": 18080, "writer": "m.ask"}]
     stored({"observed_operations.json": json.dumps({"events": events}),
             "outputs/results/responses/a.txt": "text\n<reaction id=\"r\"/>\ntext", "outputs/results/responses/b.txt": "",
@@ -119,7 +120,7 @@ def test_operations_and_submissions_are_counted(stored):
             "outputs/results/submissions/c.xml": "<model>\n<reaction id=\"made up\"/>\n</model>",
             "outputs/results/scores/a.json": '{"error": 0.25}', "outputs/results/scores/b.json": '{"error": 0.5}'})
     assert github.observed_operations("r", "sanity", "v", "write", "results/scores") == [("m.evaluate", 2)]
-    assert github.observed_operations("r", "sanity", "v", "read", "data/answers") == [("(不明)", 1), ("m.evaluate", 1)]
+    assert github.observed_operations("r", "sanity", "v", "read", "data/answers") == [("(不明)", 1), ("m.evaluate", 1), ("m.evaluate（一部だけ読んだ）", 1)]
     assert github.observed_connections("r", "sanity", "v") == [("127.0.0.1", 18080)]
     assert github.submission_check("r", "sanity", "v", "results/responses", "results/submissions", "data/inputs", "partial.xml") == {
         "submissionCount": 3, "emptyCount": 1, "fromResponseAndInputCount": 1}

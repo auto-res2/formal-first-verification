@@ -54,7 +54,8 @@ def test_a_watched_folder_covers_the_files_under_it(tmp_path):
 def test_opening_a_watched_file_for_reading_is_seen(tmp_path):
     record = traced(tmp_path, "read_reference", watch_read=("reference",))
     reads = [event for event in record["events"] if event["operation"] == "read"]
-    assert [(event["path"], event["writer"]) for event in reads] == [("reference/answer.txt", "experiment.read_reference")]
+    assert [(event["path"], event["writer"], event["bytesRead"], event["size"]) for event in reads] == [
+        ("reference/answer.txt", "experiment.read_reference", 6, 6)]
     # 見ていないファイルを読んでも、記録しない
     assert not [event for event in traced(tmp_path, "read_reference")["events"] if event["operation"] == "read"]
 
@@ -64,3 +65,9 @@ def test_connections_are_recorded_with_their_address(tmp_path):
     connections = [(event["address"], event["port"], event["writer"]) for event in record["events"] if event["operation"] == "connect"]
     assert connections == [("127.0.0.1", 9, "experiment.connect_outside"), ("192.0.2.1", 9, "experiment.connect_outside"),
                            ("127.0.0.1", 9, "experiment.connect_outside")]
+
+
+def test_a_partial_read_is_recorded_with_its_byte_count(tmp_path):
+    record = traced(tmp_path, "read_part_of_reference", watch_read=("reference",))
+    reads = [(event["writer"], event["bytesRead"], event["size"]) for event in record["events"] if event["operation"] == "read"]
+    assert reads == [("experiment.read_part_of_reference", 2, 6)]

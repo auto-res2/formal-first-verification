@@ -50,6 +50,12 @@ def read_reference():
     Path("reference/answer.txt").read_text()
 
 
+def read_part_of_reference():
+    descriptor = os.open("reference/answer.txt", os.O_RDONLY)
+    os.read(descriptor, 2)
+    os.close(descriptor)
+
+
 def connect_outside():
     import socket
     for address in ("127.0.0.1", "192.0.2.1"):  # 自分の計算機と、文書の例に使う住所（どこにもつながらない）

@@ -2,7 +2,8 @@
 
 見張り役（このプログラム）は、OS の機能（ptrace）で、相手が OS に頼みごと（ファイルを開く、書く、名前を変える、消す、接続する）をするたびに、相手を止める。
 決めたファイルへの操作なら、止まっている間に、相手のメモリから、Python の呼び出しの並びを読む（py-spy）。見たものは、見張り役が書く。
-見るファイルは、ファイルでも、フォルダ（その下のすべてのファイル）でもよい。--watch は書き込み、--watch-read は読むために開くことを見る。
+見るファイルは、ファイルでも、フォルダ（その下のすべてのファイル）でもよい。--watch は書き込み、--watch-read は読み込みを見る。
+読み込みは、開いてから閉じるまでに読んだバイト数と、閉じる時点のファイルの大きさを、開いた関数と一緒に記録する（中身をすべて読んだかが分かる）。
 接続（connect と、相手を付けた sendto）は、IPv4 と IPv6 のものを、すべて記録する（中継を通さない通信を見つけるため）。
 相手のプログラムには、何も入れない。スレッドと、子プロセスも追う。x86_64 と aarch64 で動く。
 
@@ -37,9 +38,11 @@ WRITE_FLAGS = 0o1 | 0o2 | 0o100 | 0o1000 | 0o2000  # 書くために開く、作
 # 頼みごとの番号は、CPU の種類で違う
 NUMBERS = {
     "x86_64": {"open": 2, "creat": 85, "openat": 257, "write": 1, "pwrite64": 18, "writev": 20, "pwritev": 296, "pwritev2": 328,
-               "ftruncate": 77, "truncate": 76, "rename": 82, "renameat": 264, "renameat2": 316, "unlink": 87, "unlinkat": 263, "connect": 42, "sendto": 44},
+               "ftruncate": 77, "truncate": 76, "rename": 82, "renameat": 264, "renameat2": 316, "unlink": 87, "unlinkat": 263, "connect": 42, "sendto": 44,
+               "read": 0, "pread64": 17, "readv": 19, "preadv": 295, "preadv2": 327, "close": 3},
     "aarch64": {"openat": 56, "write": 64, "pwrite64": 68, "writev": 66, "pwritev": 70, "pwritev2": 287,
-                "ftruncate": 46, "truncate": 45, "renameat": 38, "renameat2": 276, "unlinkat": 35, "connect": 203, "sendto": 206},
+                "ftruncate": 46, "truncate": 45, "renameat": 38, "renameat2": 276, "unlinkat": 35, "connect": 203, "sendto": 206,
+                "read": 63, "pread64": 67, "readv": 65, "preadv": 69, "preadv2": 286, "close": 57},
 }[os.uname().machine]
 NAMES = {number: name for name, number in NUMBERS.items()}
 
@@ -132,15 +135,25 @@ def trace(command: list[str], environment: dict, watched: set[str], code_paths: 
     start = link(f"/proc/{root}/cwd")
     seen, pending, events, result = {root}, {}, [], {}
     watched, watched_reads = tuple(watched), tuple(watched_reads)
+    # 読むために開いたファイル: (プロセス, ファイル記述子) → 場所、開いたスレッド、呼び出しの並び、読んだバイト数。読み込みの途中のスレッド → (プロセス, 記述子)
+    reading, in_read, processes = {}, {}, {}
+
+    def process_of(thread: int) -> int:
+        if thread not in processes:
+            processes[thread] = int(re.search(r"^Tgid:\s+(\d+)", Path(f"/proc/{thread}/status").read_text(), re.M).group(1))
+        return processes[thread]
 
     def record(operation: str, path: str | None, thread: int, stack: list[dict] | None = None, **extra) -> None:
         stack = python_stack(thread) if stack is None else stack
-        # 書いた（開いた、接続した）関数は、実験コードの中の、一番内側の呼び出し
+        # 書いた（開いた、読んだ、接続した）関数は、実験コードの中の、一番内側の呼び出し
         own = [frame for frame in stack if os.path.realpath(os.path.join(start, frame["file"])).startswith(tuple(code_paths))]
         writer = f"{Path(own[0]['file']).stem}.{own[0]['function']}" if own else None
-        events.append({"operation": operation, "path": None if path is None else os.path.relpath(path, start), "process": int(re.search(
-            r"^Tgid:\s+(\d+)", Path(f"/proc/{thread}/status").read_text(), re.M).group(1)), "thread": thread, "writer": writer,
-            "stack": stack[:12]} | extra)
+        events.append({"operation": operation, "path": None if path is None else os.path.relpath(path, start), "process": process_of(thread),
+                       "thread": thread, "writer": writer, "stack": stack[:12]} | extra)
+
+    def finish_read(key: tuple[int, int], size: int) -> None:
+        opened = reading.pop(key)
+        record("read", opened["path"], opened["thread"], opened["stack"], bytesRead=opened["bytes"], size=size)
 
     while True:
         try:
@@ -177,15 +190,30 @@ def trace(command: list[str], environment: dict, watched: set[str], code_paths: 
                 path = path_from(thread, *((arguments[0], arguments[1]) if name == "unlinkat" else (None, arguments[0])))
                 if matches(path, watched):
                     record("truncate" if name == "truncate" else "unlink", path, thread)
+            elif name in ("read", "pread64", "readv", "preadv", "preadv2"):
+                key = (process_of(thread), arguments[0])
+                if key in reading:
+                    in_read[thread] = key
+            elif name == "close":
+                key = (process_of(thread), arguments[0])
+                if key in reading:
+                    # 閉じる前（記述子が、まだ有効な間）に、ファイルの大きさを測る
+                    finish_read(key, os.stat(f"/proc/{thread}/fd/{arguments[0]}").st_size)
             elif name in ("connect", "sendto"):
                 # sendto は、相手の住所を付けて送るときだけ（付けないときは、connect で決めた相手に送る）
                 address, length = (arguments[1], arguments[2]) if name == "connect" else (arguments[4], arguments[5])
                 peer = socket_address(thread, address, length) if address else None
                 if peer is not None:
                     record("connect", None, thread, address=peer[0], port=peer[1])
+            elif kind == "exit" and thread in in_read:
+                key = in_read.pop(thread)
+                if value > 0 and key in reading:
+                    reading[key]["bytes"] += value
             elif kind == "exit" and thread in pending:
                 operation, path, stack = pending.pop(thread)
-                if value >= 0:
+                if value >= 0 and operation == "read":
+                    reading[(process_of(thread), value)] = {"path": path, "thread": thread, "stack": stack, "bytes": 0}
+                elif value >= 0:
                     record(operation, path, thread, stack)
         elif stop == signal.SIGTRAP and status >> 16:
             pass  # スレッドや子プロセスを作った、プログラムを入れ替えた、という知らせ
@@ -195,6 +223,9 @@ def trace(command: list[str], environment: dict, watched: set[str], code_paths: 
             deliver = stop
         seen.add(thread)
         libc.ptrace(PTRACE_SYSCALL, thread, None, ctypes.c_void_p(deliver))
+    # 閉じずに終わったファイル（プロセスの終了で閉じたもの）は、終わった時点の大きさで記録する
+    for key in list(reading):
+        finish_read(key, os.stat(reading[key]["path"]).st_size if os.path.exists(reading[key]["path"]) else 0)
     return result | {"events": events}
 
 

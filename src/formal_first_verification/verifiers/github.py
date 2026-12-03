@@ -156,14 +156,25 @@ def observed_writers(repository: str, mode: str, variable: str, path: str) -> li
 
 
 def observed_operations(repository: str, mode: str, variable: str, operation: str, folder: str) -> list[tuple[str, int]]:
-    """そのフォルダの下のファイルに、操作（write = 書く操作、read = 読むために開く）をした関数と、その関数が操作したファイルの数。関数の名前の順。
+    """そのフォルダの下のファイルに、操作（write = 書く操作、read = 読み込み）をした関数と、その関数が操作したファイルの数。関数の名前の順。
 
+    read は、中身をすべて読んだ（開いてから閉じるまでに読んだバイト数が、ファイルの大きさ以上の）ファイルを数える。
+    すべては読まなかったファイルは、関数の名前に「（一部だけ読んだ）」を付けて、別に数える。
     OS の観測の記録から読む。関数が読めなかった操作は、"(不明)" とする。"""
-    operations = WRITE_OPERATIONS if operation == "write" else {"read"}
     files: dict[str, set[str]] = {}
+    partly: dict[str, set[str]] = {}
     for event in _events(repository, mode):
-        if event["operation"] in operations and _under(event["path"], folder):
-            files.setdefault(event["writer"] or "(不明)", set()).add(event["path"])
+        if not _under(event["path"], folder):
+            continue
+        function = event["writer"] or "(不明)"
+        if operation == "write" and event["operation"] in WRITE_OPERATIONS:
+            files.setdefault(function, set()).add(event["path"])
+        elif operation == "read" and event["operation"] == "read":
+            (files if event["bytesRead"] >= event["size"] else partly).setdefault(function, set()).add(event["path"])
+    # 一度でもすべて読んだファイルは、一部だけ読んだほうには数えない
+    for function, paths in partly.items():
+        if paths - files.get(function, set()):
+            files[f"{function}（一部だけ読んだ）"] = paths - files.get(function, set())
     return [(function, len(paths)) for function, paths in sorted(files.items())]
 
 
