@@ -231,6 +231,7 @@ def llm_exchange_check(repository: str, mode: str, variable: str, prompts: str, 
         mismatched += written_responses.get(name) != received
     first = settings(exchanges[0]) if exchanges else []
     return {"requestCount": len(exchanges), "failedCount": sum(exchange["status"] != 200 for exchange in exchanges),
+            "upstreams": sorted({exchange.get("url", "") for exchange in exchanges}),
             "requestSettings": first, "settingsDifferCount": sum(settings(exchange) != first for exchange in exchanges),
             "responseModels": sorted({exchange["response"].get("model", "") for exchange in exchanges
                                       if exchange["status"] == 200 and isinstance(exchange["response"], dict)}),
@@ -257,6 +258,33 @@ def submission_check(repository: str, mode: str, variable: str, responses: str, 
                                       for line in text.splitlines() if line.strip())
     return {"submissionCount": len(written), "emptyCount": sum(not text.strip() for text in written.values()),
             "fromResponseAndInputCount": sum(bool(text.strip()) and composed(name, text) for name, text in written.items())}
+
+
+def _problem(path: str, folder: str) -> str:
+    """フォルダの下のパスの、問題の名前（フォルダの直下の名前。ファイルなら拡張子を除く）。"""
+    return Path(path[len(folder.rstrip("/")) + 1:].split("/")[0]).stem
+
+
+def observed_problem_correspondence(repository: str, mode: str, variable: str, write_folder: str, read_folders: list[str]) -> dict:
+    """write_folder に書いたファイルごとに、その前（一つ前の書き込みの後）に中身をすべて読んだ read_folders のファイルが、
+    どのフォルダについても、書いたファイルと同じ問題の名前のものだけであったか。OS の観測の記録の順で見る。
+
+    writtenCount は、書いた問題の数。matchedCount は、そのうち、読んだファイルが、すべてのフォルダで、同じ問題のものだけだった数。"""
+    read_since: dict[str, set[str]] = {}
+    written, matched, last = set(), 0, None
+    for event in _events(repository, mode):
+        folder = next((folder for folder in read_folders if _under(event["path"], folder)), None)
+        if event["operation"] == "read" and folder is not None and event["bytesRead"] >= event["size"]:
+            read_since.setdefault(folder, set()).add(_problem(event["path"], folder))
+        elif event["operation"] in WRITE_OPERATIONS and _under(event["path"], write_folder):
+            name = _problem(event["path"], write_folder)
+            if name == last:
+                continue  # 同じファイルへの、続きの書き込み
+            last = name
+            written.add(name)
+            matched += set(read_since) == set(read_folders) and all(names == {name} for names in read_since.values())
+            read_since = {}
+    return {"writtenCount": len(written), "matchedCount": matched}
 
 
 def experiment_run_count(repository: str, mode: str, variable: str) -> int:
@@ -290,5 +318,6 @@ def user_arxiv_ids(repository: str, mode: str, variable: str) -> list[str]:
 
 QUERIES = {"GitHub": {f.__name__: f for f in (
     artifact_digest, downloaded_artifact_digest, declaration_checksum, experiment_output, artifact_json, prepared_dataset, file_array_checksums,
-    observed_writers, observed_operations, observed_connections, output_json_values, llm_exchange_check, submission_check, experiment_run_count,
+    observed_writers, observed_operations, observed_connections, observed_problem_correspondence, output_json_values, llm_exchange_check,
+    submission_check, experiment_run_count,
     agent_log_check, user_arxiv_ids)}}

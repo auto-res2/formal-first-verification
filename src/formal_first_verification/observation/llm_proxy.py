@@ -1,7 +1,7 @@
 """LLM の API との通信の中継。実験のプロセスの外で動き、鍵を足して上流に送り、リクエストとレスポンスを記録する。
 
 実験のプロセスには、鍵を渡さない。なので、実験は、中継を通さずに LLM の API を呼べない。
-記録は 1 行に 1 つの JSON（時刻、パス、リクエストの本文、HTTP の状態、レスポンスの本文）。鍵は、記録に入らない（上流に送るときに足すだけ）。
+記録は 1 行に 1 つの JSON（時刻、パス、送り先の URL、リクエストの本文、HTTP の状態、レスポンスの本文）。鍵は、記録に入らない（上流に送るときに足すだけ）。
 
 使い方: python -m formal_first_verification.observation.llm_proxy --upstream <URL> --key-variable <環境変数の名前> --port <番号> --output <記録>
 """
@@ -32,7 +32,8 @@ def serve(upstream: str, key: str, port: int, output: Path) -> ThreadingHTTPServ
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
             body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
-            request = urllib.request.Request(upstream.rstrip("/") + self.path.removeprefix("/v1"), data=body, method="POST",
+            url = upstream.rstrip("/") + self.path.removeprefix("/v1")
+            request = urllib.request.Request(url, data=body, method="POST",
                                              headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"})
             try:
                 with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
@@ -42,7 +43,7 @@ def serve(upstream: str, key: str, port: int, output: Path) -> ThreadingHTTPServ
             except OSError as error:  # 上流に届かなかった。実験には 502 を返し、理由を記録する
                 status, returned = 502, json.dumps({"error": str(error)}).encode()
             with lock, output.open("a", encoding="utf-8") as log:
-                log.write(json.dumps({"time": datetime.now(timezone.utc).isoformat(timespec="seconds"), "path": self.path,
+                log.write(json.dumps({"time": datetime.now(timezone.utc).isoformat(timespec="seconds"), "path": self.path, "url": url,
                                       "request": _parsed(body), "status": status, "response": _parsed(returned)}, ensure_ascii=False) + "\n")
             self.send_response(status)
             self.send_header("Content-Type", "application/json")

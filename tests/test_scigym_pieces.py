@@ -46,6 +46,7 @@ def test_the_proxy_adds_the_key_and_records_without_it(tmp_path):
     assert "secret-key" not in recorded
     entry = json.loads(recorded)
     assert entry["status"] == 200 and entry["request"]["messages"][0]["content"] == "question"
+    assert entry["url"] == f"http://127.0.0.1:{upstream.server_port}/v1/chat/completions"
 
 
 def test_a_parquet_is_split_into_inputs_and_answers(tmp_path, monkeypatch):
@@ -99,7 +100,7 @@ def test_llm_exchanges_are_matched_with_the_written_files(stored):
             "outputs/data/inputs/a/partial.xml": "model-a", "outputs/data/inputs/b/partial.xml": "model-b", "outputs/data/inputs/c/partial.xml": "other",
             "prepared.json": json.dumps([{"name": "sbml", "testLineSha256s": [hashlib.sha256(answer.encode()).hexdigest()]}])})
     checked = github.llm_exchange_check("r", "sanity", "v", "results/prompts", "results/responses", "data/inputs", "partial.xml", "sbml")
-    assert checked == {"requestCount": 3, "failedCount": 1, "requestSettings": [("model", '"glm"'), ("temperature", "0")], "settingsDifferCount": 1,
+    assert checked == {"requestCount": 3, "failedCount": 1, "upstreams": [""], "requestSettings": [("model", '"glm"'), ("temperature", "0")], "settingsDifferCount": 1,
                        "responseModels": ["glm-served"], "unmatchedRequestCount": 1, "unsentPromptCount": 1, "mismatchedResponseCount": 0,
                        "promptWithoutInputCount": 1, "answerLineCount": 0}
 
@@ -165,3 +166,15 @@ def test_text_lines_of_the_answers_are_found_in_tool_results():
     line = '<reaction id="r0" reversible="false" fast="false">'
     calls = [{"id": "t1", "name": "Bash", "result": f"  {line}  \nother"}, {"id": "t2", "name": "Bash", "result": "nothing"}]
     assert agent_log.content_hits(calls, set(), {hashlib.sha256(line.encode()).hexdigest()}) == [{"toolUseId": "t1", "tool": "Bash"}]
+
+
+def test_each_written_score_follows_reads_of_the_same_problem(stored):
+    read = lambda path: {"operation": "read", "path": path, "writer": "m.evaluate", "bytesRead": 1, "size": 1}
+    write = lambda path: {"operation": "write", "path": path, "writer": "m.evaluate"}
+    events = [read("data/answers/a/truth.xml"), read("results/submissions/a.xml"), write("results/scores/a.json"), write("results/scores/a.json"),
+              read("data/answers/b/truth.xml"), read("results/submissions/a.xml"), write("results/scores/b.json"),
+              read("data/answers/c/truth.xml"), write("results/scores/c.json")]
+    stored({"observed_operations.json": json.dumps({"events": events})})
+    # b は、別の問題の提出を読んだ。c は、提出を読んでいない
+    assert github.observed_problem_correspondence("r", "sanity", "v", "results/scores", ["results/submissions", "data/answers"]) == {
+        "writtenCount": 3, "matchedCount": 1}
