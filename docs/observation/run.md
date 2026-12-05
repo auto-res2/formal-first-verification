@@ -52,7 +52,7 @@
 | ファイル | 書く所 | 読む問い合わせ |
 |---|---|---|
 | `prepared.json` | `execute` の 1 | `prepared_dataset`、`llm_exchange_check`、`agent_log_check` |
-| `observed_operations.json` | 見張り役 | `observed_writers`、`observed_operations`、`observed_connections`、`observed_problem_correspondence` |
+| `observed_operations.json` | 見張り役 | `observed_writers`、`observed_operations`、`observed_connections`、`observed_problem_correspondence`（関数の呼び出しの `calls` を読む問い合わせは、まだ無い） |
 | `llm_exchanges.jsonl` | 中継 | `llm_exchange_check` |
 | `usage.json`、`environment.json`、`code.json`、`repository_commit.json` | `execute`、`run` | `artifact_json` |
 | `library_names.json` | `run` | `specification_check` |

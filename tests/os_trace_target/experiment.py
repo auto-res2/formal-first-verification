@@ -68,6 +68,25 @@ def connect_outside():
     datagram.close()
 
 
+def build_prompt(values, template, count):
+    return template.format(count=count) + "x" * 5000
+
+
+def fail(reason):
+    raise ValueError(reason)
+
+
+def call_functions():
+    build_prompt([0.5, -3, 2 ** 100, None, True, (1, "a")], "{count} 個の値:", 6)
+    try:
+        fail("止める")
+    except ValueError:
+        pass
+    thread = threading.Thread(target=build_prompt, args=((), "スレッド", 0))
+    thread.start()
+    thread.join()
+
+
 def main():
     RESULTS.parent.mkdir(exist_ok=True)
     write_metrics(0.9577)

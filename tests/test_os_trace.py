@@ -67,6 +67,29 @@ def test_connections_are_recorded_with_their_address(tmp_path):
                            ("127.0.0.1", 9, "experiment.connect_outside")]
 
 
+def plain(value):
+    """記録の値を、比べるために、Python の値に戻す。"""
+    if value is None:
+        return None
+    return [plain(item) for item in value["items"]] if "items" in value else value.get("value")
+
+
+def test_calls_are_recorded_with_arguments_and_returned_values(tmp_path):
+    record = traced(tmp_path, "call_functions")
+    calls = [call for call in record["calls"] if call["function"] in ("experiment.write_metrics", "experiment.build_prompt", "experiment.fail")]
+    assert [(call["function"], {name: plain(value) for name, value in call["arguments"].items()}) for call in calls] == [
+        ("experiment.write_metrics", {"value": 0.9577}),
+        ("experiment.build_prompt", {"values": [0.5, -3, 2 ** 100, None, True, [1, "a"]], "template": "{count} 個の値:", "count": 6}),
+        ("experiment.fail", {"reason": "止める"}),
+        ("experiment.build_prompt", {"values": [], "template": "スレッド", "count": 0})]
+    assert calls[0]["returned"]["type"] == "NoneType"
+    # py-spy なら途中で切れる長さの文字列も、全部読む
+    assert plain(calls[1]["returned"]) == "6 個の値:" + "x" * 5000
+    assert calls[2].get("raised") and "returned" not in calls[2]
+    assert plain(calls[3]["returned"]) == "スレッド" + "x" * 5000
+    assert calls[3]["thread"] != calls[1]["thread"]
+
+
 def test_a_partial_read_is_recorded_with_its_byte_count(tmp_path):
     record = traced(tmp_path, "read_part_of_reference", watch_read=("reference",))
     reads = [(event["writer"], event["bytesRead"], event["size"]) for event in record["events"] if event["operation"] == "read"]

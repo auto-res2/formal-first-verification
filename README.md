@@ -8,11 +8,11 @@
 |---|---|
 | `src/formal_first_verification/schema/` | スキーマ。宣言のファイル（`formal/claims.json`）を読み、Lean のファイルに直す |
 | `src/formal_first_verification/verifiers/` | 各検証器。GitHub の検証器（検証される値を、run と artifact から取る）、Lean の検証器（claim ごとに真偽を出す）、仕様 S の検査、型の検証、振る舞いの検証（実行前に、構文木で、実験の信頼性を損なう書き方を探す）、写像の検証（入出力の検証、LLM as a judge）、書き込みの検証、通信の検証、文献の照合、Agent のログの照合 |
-| `src/formal_first_verification/observation/` | 観測機構。実行の入口、プロセスの外で測る部分、OS の観測（ファイルの読み書きと、外への接続を、外から見る）、LLM の API との通信の中継、Agent のログの hook |
+| `src/formal_first_verification/observation/` | 観測機構。実行の入口、プロセスの外で測る部分、OS の観測（ファイルの読み書き、外への接続、関数の呼び出しを、外から見る）、LLM の API との通信の中継、Agent のログの hook |
 
 テーマごとの説明（仕組み、見つけられないもの、テスト）は、[docs/](docs/README.md) にある。
 
-関数の呼び出しの記録は、プロセスの中（Python のフック）では取らない。各工程の関数が、前の工程のファイルを読み、自分の結果をファイルに書くように実験コードを書き、どの関数がどのファイルを読み書きしたかを、OS の観測で記録する。
+関数の呼び出しの記録は、プロセスの中（Python のフック）では取らない。OS の観測（ptrace と py-spy）で、実験コードの関数の呼び出しと、その引数と戻り値（Python 3.12 以降）、どの関数がどのファイルを読み書きしたかを、外から記録する。
 
 ## 使い方
 
