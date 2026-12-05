@@ -41,13 +41,69 @@ violations = check_behavior(declaration, {"pipeline": pipeline_source, "experime
 
 `BehaviorViolation` の並び（場所の順）。`rule`（項目の名前）、`location`（`モジュール:行 処理単位`）、`detail`（何が見つかったか）。空なら、見つからなかった。
 
+例: 「共通の仕組み」の名前解決の例のコードに、エントリーポイント `experiment:main`（`pipeline.preprocess_images` を呼ぶだけ）と、工程 `pipeline.preprocess_images` を宣言して回した結果。
+
+| `rule` | `location` | `detail` |
+|---|---|---|
+| 入力経路の限定 | `pipeline:10 pipeline.preprocess_images` | モジュールの変数 LIMIT を読んでいる |
+| 検証処理の迂回の禁止 | `pipeline:11 pipeline.preprocess_images` | sys.exit で、途中で終了している |
+| 入力経路の限定 | `pipeline:14 pipeline.preprocess_images` | モジュールの変数 settings.TOP を読んでいる |
+
+`from settings import SCALE` の `SCALE` を読むことは、見つからない（2 の「見ないもの」）。
+
 ## 共通の仕組み
 
-- 構文木: `ast.parse` だけ。型解析はしない。
+- 構文木: `ast.parse` だけ。型解析はしない。実験コードは実行しない。
+  - たとえば `optimizer = torch.optim.SGD(model.parameters(), lr=learning_rate)` は、次の木になる（`ast.dump` の出力から、一部を省いたもの）。
+
+    ```
+    Assign(
+      targets=[Name(id='optimizer')],
+      value=Call(
+        func=Attribute(value=Attribute(value=Name(id='torch'), attr='optim'), attr='SGD'),
+        args=[Call(func=Attribute(value=Name(id='model'), attr='parameters'), args=[])],
+        keywords=[keyword(arg='lr', value=Name(id='learning_rate'))]))
+    ```
+
+  - 木から分かるのは、形だけ（`torch` の `optim` の `SGD` を呼び、`lr` に `learning_rate` という名前を渡す）。名前が何を指すかは、次の名前解決で決める。
 - 名前解決: `a.b.c` の先頭の名前を、import の表で本当の名前にほどく。
   - `import pipeline` なら `pipeline.train_model`、`import numpy as np` なら `np.load` は `numpy.load`。
   - 同じモジュールの関数は `モジュール.関数`、組み込みの関数は、そのままの名前。
   - ローカルの変数から始まる呼び出し（`model.parameters()`）は、型が分からないので、決めない。
+  - 例（モジュール `pipeline` の関数 `preprocess_images` の中で、実際にほどいた結果）。
+
+    ```python
+    import numpy as np
+    import settings
+    from sys import exit as stop
+    from settings import SCALE
+
+    LIMIT = 3
+
+    def preprocess_images(images, divisor):
+        scaled = images / divisor * SCALE
+        if scaled.max() > LIMIT:
+            stop(1)
+        model = make()
+        model.parameters()
+        return np.clip(scaled, 0, settings.TOP)
+
+    def make():
+        ...
+    ```
+
+    | 名前 | ほどいた名前 | たどったもの |
+    |---|---|---|
+    | `np.clip` | `numpy.clip` | `import numpy as np` |
+    | `stop` | `sys.exit` | `from sys import exit as stop` |
+    | `settings.TOP` | `settings.TOP` | `import settings` |
+    | `SCALE` | `settings.SCALE` | `from settings import SCALE` |
+    | `make` | `pipeline.make` | 同じモジュールの関数 |
+    | `len` | `len` | 組み込みの関数 |
+    | `model.parameters` | 決めない | `model` は関数の中の変数 |
+    | `LIMIT` | 決めない（呼び先ではない） | モジュールの変数。読むことは、2 で見る |
+
+  - ほどいた名前を、項目ごとの一覧と照合する。`stop(1)` は、`sys.exit` だと分かるので、6 の途中の終了になる。
 - 工程の判定: 呼び出しを名前解決して、`stages` にあれば、工程の呼び出し。
 - 書き換えるメソッドは、名前の一覧で決める（`append`、`extend`、`insert`、`pop`、`remove`、`clear`、`update`、`setdefault`、`popitem`、`sort`、`reverse`、`fill`、`resize`、`itemset`、`put`、`train`、`eval`、と `_` で終わる名前）。
 - 値の流れ（エントリーポイントだけ）: 文を上から順に 2 回たどり（繰り返しのため）、印を広げる。
@@ -75,6 +131,7 @@ violations = check_behavior(declaration, {"pipeline": pipeline_source, "experime
 
 - 違反: モジュールの変数（一番上の段で代入した名前）を読む。自前の別のモジュールの変数（`config.LR`）も。
 - 「許可された呼び出しの戻り値」の側（`os.environ.get`、`time.time()` などを使っていないか）は、構成の検証の逆向きの担当で、まだ無い。
+- 見ないもの: `from settings import SCALE` で import した、ほかのモジュールの変数（`settings.SCALE` と書けば見つかる）、クラスの属性の定数（`self.FACTOR`）。どちらも試して確かめた。
 
 **3. 出力経路の限定**（処理単位ごと）
 
@@ -175,6 +232,8 @@ violations = check_behavior(declaration, {"pipeline": pipeline_source, "experime
 - エントリーポイントでないモジュールの一番上の段の文は、別名の検査でしか見ない。
 - 呼び先を決められなくする書き方（`eval`、`exec`、`importlib`、名前を組み立てる `getattr`、`pickle`、`ctypes`）の検査は、入っていない（`__wrapped__` だけは 6 で見る）。
 - 型解析をしないので、メソッドの呼び先は、メソッドの名前で決める。
+  - 型が違っても、名前が一覧にあれば、書き換えるメソッドとして扱う。たとえば、引数の `table.sort_values("x")` は、新しい表を返すが、一覧に無い名前なので通る。引数の `values.sort()` は、`list` でも、ほかの型でも、`sort` が一覧にあるので違反になる（試して確かめた）。
+  - 型解析をするなら、注釈とライブラリの型の情報から変数の型を決め、そこからメソッドの呼び先を決める。そのためには、検証の runner に実験のライブラリを入れる必要がある（[../README.md](../README.md) の「Actions の runner で動くもの」）。
 
 ## 実際のコードで回した結果（2026-12-05）
 

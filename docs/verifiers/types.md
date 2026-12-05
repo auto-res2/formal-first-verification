@@ -23,6 +23,25 @@
    - `Annotated[T, …]` は、`T` を読む。範囲（`Field` など）は、値の範囲の検証が見る（[value_range.md](value_range.md)）。
    - `Optional[X]`、`Union[...]`、`X | Y` は、まとめて Union にする。
    - `typing.List` などの古い名前は、`list` などに直す。
+   - 例（実際に読んだ結果）。
+
+     ```python
+     import numpy as np
+     from typing import Annotated
+     from jaxtyping import Float32, UInt8
+     from pydantic import Field
+
+     Images = UInt8[np.ndarray, "n 28 28"]
+
+     def preprocess_images(images: Images, divisor: Annotated[int, Field(ge=1)]) -> Float32[np.ndarray, "n 784"]:
+         ...
+     ```
+
+     | 注釈 | 読んだ形 |
+     |---|---|
+     | `images: Images` | `jaxtyping.UInt8[numpy.ndarray, "n 28 28"]`（別名 `Images` を中身に置き換え、`np` を `numpy` にほどく） |
+     | `divisor: Annotated[int, Field(ge=1)]` | `int` |
+     | 返り値 | `jaxtyping.Float32[numpy.ndarray, "n 784"]` |
 3. 仕様の入力（右に入れ子の組 `A × B × C`）を、`inputs` の数に分ける。分けられなければ `fail`。入力の引数が無いときは、仕様の入力が `PUnit` なら `pass`。
 4. 型の対応表の「選んだ型」で、突き合わせる。
 
@@ -53,6 +72,13 @@
 ## 出力
 
 `{verdict, reason}`。`verdict` は `pass` か `fail`。`reason` は、`fail` のときの理由。
+
+例: 仕様 `preprocessSpec`（入力 `NdArray UInt8`、出力 `NdArray Float32`）と、宣言の `inputs` が `["images"]` のとき（`divisor` は設定値の引数なので、入れない）。
+
+| 関数 | 結果 |
+|---|---|
+| 「仕組み」の例の `preprocess_images` | `{"verdict": "pass", "reason": ""}` |
+| `images: torch.Tensor` にしたもの | `{"verdict": "fail", "reason": "images: 仕様は NdArray UInt8、注釈は torch.Tensor（表で選んだ型ではない）"}` |
 
 ## 見つけられないもの
 

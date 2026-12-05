@@ -38,6 +38,56 @@
 
 `{verdict, reason, notChecked}`。`verdict` は `pass` か `fail`。`reason` は、`fail` のときの理由。`notChecked` は、見なかった仕様の条件と、その訳。
 
+## 例
+
+論文 4 の仕様 `metricSpec`（宣言の `inputs` は `["predicted", "actual"]`）。
+
+```lean
+inputRange := fun _ (predicted, actual) => predicted.length = actual.length ∧ predicted ≠ []
+outputRange := fun _ accuracy => accuracy ∈ Set.Icc 0 1
+```
+
+`#print_ranges` が出す行（実際の出力）。
+
+```
+SPECIFICATION_RANGES <合言葉> Specifications.metricSpec {"input":[{"arguments":["predicted","actual"],"text":"predicted.length = actual.length"},{"arguments":["predicted"],"bounds":[{"bound":"1","kind":"min_length"}],"text":"predicted ≠ []"}],"output":[{"arguments":["result"],"bounds":[{"bound":"0","kind":"ge"},{"bound":"1","kind":"le"}],"text":"result ∈ Set.Icc 0 1"}]}
+```
+
+`pass` になる関数。
+
+```python
+from typing import Annotated
+
+from pydantic import Field, validate_call
+
+
+@validate_call(validate_return=True)
+def compute_accuracy(predicted: Annotated[list[int], Field(min_length=1)], actual: list[int]) -> Annotated[float, Field(ge=0, le=1)]:
+    ...
+```
+
+```json
+{"verdict": "pass", "reason": "", "notChecked": ["predicted.length = actual.length（引数どうしの関係）"]}
+```
+
+`fail` になる書き方と、理由。
+
+| 書き方 | `reason` |
+|---|---|
+| 返り値を `Field(ge=0)` にする | `返り値: 仕様は ge=0, le=1、コードは ge=0` |
+| `predicted` を `list[int]` にする | `predicted: 仕様は min_length=1、コードは なし` |
+| `Field(min_length=1, max_length=5)` にする | `predicted: 比べない Field の欄 max_length=5` |
+| `@validate_call` にする（`validate_return` が無い） | `@validate_call(validate_return=True) が付いていない` |
+
+カスタムバリデータが要る条件だけの仕様（論文 4 の `preprocessSpec`）では、`@validate_call(validate_return=True)` が付いていれば `pass` になり、条件はすべて `notChecked` に並ぶ。
+
+```json
+{"verdict": "pass", "reason": "", "notChecked": [
+  "∃ count, images.shape = [count, 28, 28]（カスタムバリデータが要る）",
+  "∃ count, result.shape = [count, 784]（カスタムバリデータが要る）",
+  "∀ value ∈ result.values, 0 ≤ value ∧ value ≤ 1（カスタムバリデータが要る）"]}
+```
+
 ## 見つけられないもの
 
 - カスタムバリデータが要る条件は、見ない。`notChecked` に並べる。たとえば、配列の形（`∃ count, images.shape = [count, 28, 28]`）、配列の要素（`∀ value ∈ features.values, 0 ≤ value ∧ value ≤ 1`）、自前の述語（`DatasetRange …`）、`let` を使う条件、`0 < items.length`。

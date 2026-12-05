@@ -18,6 +18,28 @@
 
 - 実験の workflow（テンプレートの側）が `run` を動かし、`run-output/` を artifact（名前は `run-output`）として GitHub に上げる。
 - 検証の workflow が `verify` を動かす。検証器は、その artifact と、GitHub の記録から値を取る。
+
+### Actions の runner で動くもの
+
+workflow は、テンプレート（実験リポジトリの `.github/workflows/`）にある。どちらも `workflow_dispatch` で、`mode`（`full` か `sanity`）を受け取る。
+
+| workflow | runner ですること | 残すもの |
+|---|---|---|
+| `run_experiment.yml` | 履歴をすべて取って checkout する（宣言の commit を取り出すため）→ uv を入れる → `run <mode>` | artifact `run-output`（`run-output/`） |
+| `verify_claims.yml` | checkout → uv を入れる → elan で Lean を入れる（版は `formal/lean/lean-toolchain`）→ `lake exe cache get`（Mathlib のビルド済みのファイル）→ `verify <mode>` | artifact `verified-values`（`formal/claims.json`、`formal/lean/` の `Spec.lean`、`Specifications.lean`、`Values.lean`、`Theorems.lean`） |
+
+- 命令は、どちらも、検証機構を commit で指して動かす。
+
+  ```yaml
+  env:
+    VERIFICATION: git+https://github.com/auto-res2/formal-first-verification@<commit>
+  steps:
+    - run: uv run --no-project --python 3.13 --with "$VERIFICATION" python -m formal_first_verification verify ${{ inputs.mode }}
+  ```
+
+  - 検証機構に足した検証器は、テンプレートのこの commit を上げるまで、実験では使われない。
+- `verify_claims` に入るのは、Lean と、検証のパッケージだけ。実験のライブラリは入らない。
+- 実験コードを読む検証器（型の検証、値の範囲の検証）は、`verify_claims` の中で、宣言の commit のファイルを GitHub から読み、構文木にする。実験コードは実行しない。
 - agent のログは、実験とは別に、hook が GitHub のブランチ `agent-log` に足す（[observation/agent_log_hook.md](observation/agent_log_hook.md)）。
 
 ## 文書の一覧
