@@ -53,14 +53,20 @@ NAMES = {number: name for name, number in NUMBERS.items()}
 
 # 関数の呼び出し。PYTHONPERFSUPPORT=1 で起動した Python（3.12 以降）は、関数ごとに、小さな入口のコード（トランポリン）を作り、
 # その場所を /tmp/perf-<プロセス>.map に書いてから、呼ぶ。見張り役は、その書き込みを見て、実験コードの関数のトランポリンの、
-# 入口の命令と、関数から戻った直後の命令に、止まる印を置く。トランポリンの中身は、CPU の種類ごとに決まっている（CPython の Python/asm_trampoline.S）。
+# 入口の命令と、関数から戻った直後の命令に、止まる印を置く。トランポリンの中身は、CPU の種類と、Python の版で決まっている（CPython の Python/asm_trampoline.S）。
 # 印で止まったら、印の下の命令を、見張り役が代わりに行って進める（印は外さないので、ほかのスレッドが同時に通っても、止まる）。
 MACHINE = os.uname().machine
-TRAMPOLINE, BREAKPOINT, RETURN_OFFSET = {
-    # sub $8,%rsp; call *%rcx; add $8,%rsp; ret。印は int3
-    "x86_64": (bytes.fromhex("4883ec08" "ffd1" "4883c408" "c3"), b"\xcc", 6),
-    # stp x29,x30,[sp,#-16]!; mov x29,sp; blr x3; ldp x29,x30,[sp],#16; ret。印は brk #0
-    "aarch64": (bytes.fromhex("fd7bbfa9" "fd030091" "60003fd6" "fd7bc1a8" "c0035fd6"), bytes.fromhex("000020d4"), 12),
+BREAKPOINT = {"x86_64": b"\xcc", "aarch64": bytes.fromhex("000020d4")}[MACHINE]  # int3、brk #0
+# (中身, 戻った直後の命令の位置, 形の名前)
+TRAMPOLINES = {
+    "x86_64": [
+        # sub $8,%rsp; call *%rcx; add $8,%rsp; ret（3.12、3.13.3 など）
+        (bytes.fromhex("4883ec08" "ffd1" "4883c408" "c3"), 6, "sub"),
+        # push %rbp; mov %rsp,%rbp; call *%rcx; pop %rbp; ret（3.13.18、3.14 など）
+        (bytes.fromhex("55" "4889e5" "ffd1" "5d" "c3"), 6, "push"),
+    ],
+    # stp x29,x30,[sp,#-16]!; mov x29,sp; blr x3; ldp x29,x30,[sp],#16; ret
+    "aarch64": [(bytes.fromhex("fd7bbfa9" "fd030091" "60003fd6" "fd7bc1a8" "c0035fd6"), 12, "stp")],
 }[MACHINE]
 PERF_MAP = re.compile(r"^/tmp/perf-\d+\.map$")
 SPY = Path(sys.executable).parent / "py-spy"
@@ -115,11 +121,15 @@ def returned_address(registers) -> int:
     return registers.rax if MACHINE == "x86_64" else registers.x[0]
 
 
-def step_over_entry(thread: int, registers, place: int) -> None:
-    """入口の命令（sub $8,%rsp か、stp x29,x30,[sp,#-16]!）を、代わりに行う。"""
-    if MACHINE == "x86_64":
+def step_over_entry(thread: int, registers, place: int, shape: str) -> None:
+    """入口の命令（sub $8,%rsp、push %rbp、stp x29,x30,[sp,#-16]!）を、代わりに行う。"""
+    if shape == "sub":
         registers.rsp -= 8
         registers.rip = place + 4
+    elif shape == "push":
+        registers.rsp -= 8
+        write_bytes(thread, registers.rsp, struct.pack("Q", registers.rbp))
+        registers.rip = place + 1
     else:
         registers.sp -= 16
         write_bytes(thread, registers.sp, struct.pack("2Q", registers.x[29], registers.x[30]))
@@ -127,11 +137,15 @@ def step_over_entry(thread: int, registers, place: int) -> None:
     set_registers(thread, registers)
 
 
-def step_over_return(thread: int, registers, place: int) -> None:
-    """戻った直後の命令（add $8,%rsp か、ldp x29,x30,[sp],#16）を、代わりに行う。"""
-    if MACHINE == "x86_64":
+def step_over_return(thread: int, registers, place: int, shape: str) -> None:
+    """戻った直後の命令（add $8,%rsp、pop %rbp、ldp x29,x30,[sp],#16）を、代わりに行う。"""
+    if shape == "sub":
         registers.rsp += 8
         registers.rip = place + 4
+    elif shape == "push":
+        registers.rbp = read_word(thread, registers.rsp)
+        registers.rsp += 8
+        registers.rip = place + 1
     else:
         registers.x[29], registers.x[30] = struct.unpack("2Q", read_bytes(thread, registers.sp, 16))
         registers.sp += 16
@@ -247,7 +261,13 @@ def python_object(thread: int, address: int, contents: bool, budget: list[int] |
     ほかの型（辞書、モデルなど）は、型の名前と場所だけ。"""
     if address == 0:
         return None
-    budget = [VALUE_LIMIT] if budget is None else budget
+    try:
+        return read_object(thread, address, contents, [VALUE_LIMIT] if budget is None else budget)
+    except (OSError, struct.error, ValueError):
+        return {"address": address, "readable": False}  # 場所が読めない（並び方の違う版など）
+
+
+def read_object(thread: int, address: int, contents: bool, budget: list[int]) -> dict:
     name = read_string(thread, read_word(thread, read_word(thread, address + 8) + 24))  # ob_type の tp_name
     value = {"type": name, "address": address}
     if not contents:
@@ -358,7 +378,7 @@ def trace(command: list[str], environment: dict, watched: set[str], code_paths: 
     # 関数の呼び出し。プロセス → 印の場所 → 関数（入口と、戻る所）。プロセス → 書きかけの行。プロセス → いまの枠を指す欄。スレッド → 呼び出し中の記録の番号
     entries, returns, map_rest, learned, open_calls, postponed, minors, calls, maps_seen = {}, {}, {}, {}, {}, {}, {}, [], set()
     # (プロセス, 入口の場所) → 引数の名前（最初の呼び出しで、py-spy で読む）。プロセス → 関数の枠の中の、引数の値の場所が並ぶ所の位置
-    parameters, argument_offsets = {}, {}
+    parameters, argument_offsets, unrecognized = {}, {}, set()
 
     def process_of(thread: int) -> int:
         if thread not in processes:
@@ -386,15 +406,17 @@ def trace(command: list[str], environment: dict, watched: set[str], code_paths: 
             file = os.path.realpath(os.path.join(link(f"/proc/{thread}/cwd"), found[4]))
             if not file.startswith(tuple(code_paths)):
                 continue
-            code = int(found[1], 16)
-            offset = read_bytes(thread, code, int(found[2], 16)).find(TRAMPOLINE)
-            if offset < 0:
+            code, function = int(found[1], 16), f"{Path(file).stem}.{found[3]}"
+            content = read_bytes(thread, code, int(found[2], 16))
+            known = next(((content.find(pattern), return_offset, shape) for pattern, return_offset, shape in TRAMPOLINES if pattern in content), None)
+            if known is None:
+                unrecognized.add(function)  # 中身の分からないトランポリン。印を置けないので、この関数の呼び出しは記録されない
                 continue
-            function = f"{Path(file).stem}.{found[3]}"
+            offset, return_offset, shape = known
             write_bytes(thread, code + offset, BREAKPOINT)
-            write_bytes(thread, code + offset + RETURN_OFFSET, BREAKPOINT)
-            entry_table[code + offset] = (function, file, found[3])
-            return_table[code + offset + RETURN_OFFSET] = function
+            write_bytes(thread, code + offset + return_offset, BREAKPOINT)
+            entry_table[code + offset] = (function, file, found[3], shape)
+            return_table[code + offset + return_offset] = (function, shape)
 
     def on_breakpoint(thread: int) -> bool:
         """置いた印で止まったなら、呼び出しを記録して、印の下の命令を代わりに行い、True。"""
@@ -402,14 +424,15 @@ def trace(command: list[str], environment: dict, watched: set[str], code_paths: 
         place = breakpoint_place(registers)
         entry_table, return_table = breakpoints_of(process)
         if place in entry_table:
-            function, file, qualified_name = entry_table[place]
+            function, file, qualified_name, shape = entry_table[place]
             thread_state, frame = trampoline_arguments(registers)
-            step_over_entry(thread, registers, place)
+            step_over_entry(thread, registers, place, shape)
             call = {"function": function, "file": os.path.relpath(file, start), "process": process, "thread": thread, "arguments": None}
             if process not in minors:
                 minors[process] = python_minor(thread)
             contents, names = minors[process] in (12, 13), parameters.get((process, place))
-            if names is not None and (not names or process in argument_offsets):
+            # 枠の並び方を知っている版（3.12、3.13）だけ
+            if contents and names is not None and (not names or process in argument_offsets):
                 # 2 回目からは、py-spy を使わず、関数の枠から、引数の値の場所を、じかに読む（呼ぶ側が、呼ぶ前に並べてある）
                 addresses = struct.unpack(f"{len(names)}Q", read_bytes(thread, frame + argument_offsets[process], 8 * len(names))) if names else ()
                 call["arguments"] = {name: python_object(thread, address, contents) for name, address in zip(names, addresses)}
@@ -431,11 +454,12 @@ def trace(command: list[str], environment: dict, watched: set[str], code_paths: 
             open_calls.setdefault(thread, []).append(len(calls) - 1)
             return True
         if place in return_table:
+            function, shape = return_table[place]
             address = returned_address(registers)
-            step_over_return(thread, registers, place)
+            step_over_return(thread, registers, place, shape)
             stack = open_calls.get(thread, [])
             # fork の前に始まった呼び出し（子プロセスには、記録が無い）は、飛ばす
-            if stack and calls[stack[-1]]["function"] == return_table[place]:
+            if stack and calls[stack[-1]]["function"] == function:
                 call = calls[stack.pop()]
                 if address == 0:
                     call["raised"] = True
@@ -537,7 +561,7 @@ def trace(command: list[str], environment: dict, watched: set[str], code_paths: 
     for process in maps_seen:
         Path(f"/tmp/perf-{process}.map").unlink(missing_ok=True)
     # Python が一覧を書かなかった（3.11 以前など）なら、呼び出しは見ていないので、None
-    return result | {"events": events, "calls": calls if maps_seen else None}
+    return result | {"events": events, "calls": calls if maps_seen else None, "unrecognizedTrampolines": sorted(unrecognized)}
 
 
 if __name__ == "__main__":
