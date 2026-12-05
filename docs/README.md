@@ -39,7 +39,7 @@ workflow は、テンプレート（実験リポジトリの `.github/workflows/
 
   - 検証機構に足した検証器は、テンプレートのこの commit を上げるまで、実験では使われない。
 - `verify_claims` に入るのは、Lean と、検証のパッケージだけ。実験のライブラリは入らない。
-- 実験コードを読む検証器（型の検証、値の範囲の検証）は、`verify_claims` の中で、宣言の commit のファイルを GitHub から読み、構文木にする。実験コードは実行しない。
+- 実験コードを読む検証器（型の検証、値の範囲の検証、構成の検証、振る舞いの検証）は、`verify_claims` の中で、宣言の commit のファイルを GitHub から読み、構文木にする。実験コードは実行しない。
 - agent のログは、実験とは別に、hook が GitHub のブランチ `agent-log` に足す（[observation/agent_log_hook.md](observation/agent_log_hook.md)）。
 
 ## 文書の一覧
@@ -56,7 +56,8 @@ workflow は、テンプレート（実験リポジトリの `.github/workflows/
 | [verifiers/specification.md](verifiers/specification.md) | 仕様 S の検査 | `verifiers/specification.py`、`schema/specification_check.lean` |
 | [verifiers/types.md](verifiers/types.md) | 型の検証（入出力） | `verifiers/types.py` |
 | [verifiers/value_range.md](verifiers/value_range.md) | 値の範囲の検証（入出力） | `verifiers/value_range.py` |
-| [verifiers/behavior.md](verifiers/behavior.md) | 振る舞いの検証（実行前） | `verifiers/behavior.py` |
+| [verifiers/configuration.md](verifiers/configuration.md) | 構成の検証（実行前） | `verifiers/configuration.py`、`verifiers/code_reading.py` |
+| [verifiers/behavior.md](verifiers/behavior.md) | 振る舞いの検証（実行前） | `verifiers/behavior.py`、`verifiers/code_reading.py` |
 | [verifiers/mapping.md](verifiers/mapping.md) | 写像の検証（入出力の比べ、LLM as a judge） | `verifiers/mapping.py`、`observation/mapping_driver.py` |
 | [verifiers/file_access.md](verifiers/file_access.md) | 書き込みと読み込みの検証 | `verifiers/github.py` の `observed_writers` ほか |
 | [verifiers/communication.md](verifiers/communication.md) | 通信の検証と、提出の照合 | `verifiers/github.py` の `llm_exchange_check` ほか |
@@ -76,6 +77,7 @@ workflow は、テンプレート（実験リポジトリの `.github/workflows/
 | `仕様 S の検査` | `specification_check` | [verifiers/specification.md](verifiers/specification.md) |
 | `型の検証` | `type_check` | [verifiers/types.md](verifiers/types.md) |
 | `値の範囲の検証` | `range_check` | [verifiers/value_range.md](verifiers/value_range.md) |
+| `構成の検証` | `configuration_check` | [verifiers/configuration.md](verifiers/configuration.md) |
+| `振る舞いの検証` | `behavior_check` | [verifiers/behavior.md](verifiers/behavior.md) |
 | `写像の検証` | `mapping_input_output_check`、`mapping_llm_judgement` | [verifiers/mapping.md](verifiers/mapping.md) |
 | `文献の照合` | `literature_check` | [verifiers/literature.md](verifiers/literature.md) |
-| （まだ問い合わせではない） | 関数 `check_behavior` | [verifiers/behavior.md](verifiers/behavior.md) |

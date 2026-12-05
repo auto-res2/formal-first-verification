@@ -140,3 +140,36 @@ elab "#print_ranges " password:str id:ident arguments:ident* : command => do
             pure s!"{id.getId} {(Json.mkObj [("input", input), ("output", output)]).compress}"
     catch error => pure s!"{id.getId} error {(← error.toMessageData.toString).replace "\n" " "}"
   logInfo s!"SPECIFICATION_RANGES {password.getString} {line}"
+
+open Lean Meta in
+/-- 構成の値を、JSON にする。ライブラリの部品（Library の下の定数）と、その適用は、library（ライブラリでの名前）と a（引数の表示の文字）。
+並び（List）は list、構造体の値は fields（欄の名前と、値の組の並び）。ほかの値（数、文字、定義の名前など）は、text（表示の文字）。 -/
+partial def configurationTerm (e : Expr) : MetaM Json := do
+  let e := (← instantiateMVars e).consumeMData
+  let shown := fun (e : Expr) => return Json.str (toString (← ppExpr e))
+  if e.isAppOfArity ``List.nil 1 then return Json.mkObj [("list", Json.arr #[])]
+  if e.isAppOfArity ``List.cons 3 then
+    let rest := ((← configurationTerm e.appArg!).getObjValD "list").getArr?.toOption.getD #[]
+    return Json.mkObj [("list", Json.arr (#[← configurationTerm e.appFn!.appArg!] ++ rest))]
+  let some name := e.getAppFn.constName? | return Json.mkObj [("text", ← shown e)]
+  if (`Specifications.Library).isPrefixOf name then
+    let library := name.replacePrefix `Specifications.Library .anonymous
+    return Json.mkObj [("library", Json.str (toString library)), ("a", Json.arr (← e.getAppArgs.mapM shown))]
+  if let some (.ctorInfo constructor) := (← getEnv).find? name then
+    if isStructure (← getEnv) constructor.induct then
+      let values := e.getAppArgs.extract constructor.numParams e.getAppArgs.size
+      let fields ← ((getStructureFields (← getEnv) constructor.induct).zip values).mapM fun (field, value) =>
+        return Json.arr #[Json.str (toString field), ← configurationTerm value]
+      return Json.mkObj [("fields", Json.arr fields)]
+  return Json.mkObj [("text", ← shown e)]
+
+open Lean Elab Command Meta in
+/-- 仕様の構成を、1 行で出す。構成の検証が、実験コードと突き合わせるのに使う。 -/
+elab "#print_configuration " password:str id:ident : command => do
+  let line ← try
+      let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo id
+      liftTermElabM do
+        let configuration ← whnf (← mkAppM ``Specifications.Specification.configuration #[mkConst name])
+        pure s!"{id.getId} {(← configurationTerm configuration).compress}"
+    catch error => pure s!"{id.getId} error {(← error.toMessageData.toString).replace "\n" " "}"
+  logInfo s!"SPECIFICATION_CONFIGURATION {password.getString} {line}"

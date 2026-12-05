@@ -13,7 +13,7 @@
 | 欄 | 中身 |
 |---|---|
 | `preamble` | `Spec.lean` の先頭に置く、共通の記号（Lean） |
-| `declarations` | 宣言（値の定義）。`id`、`group`、`explanation`、`lean`。`L01.value` は、実験コードの commit（40 桁）。`run`、型の検証、値の範囲の検証、LLM as a judge が、ここから commit を読む |
+| `declarations` | 宣言（値の定義）。`id`、`group`、`explanation`、`lean`。`L01.value` は、実験コードの commit（40 桁）。`run`、型の検証、値の範囲の検証、構成の検証、振る舞いの検証、LLM as a judge が、ここから commit を読む |
 | `claims` | claim の並び（下の表） |
 | `lean_order` | claims を `Spec.lean` に並べる順。前提は、それを使う claim より前 |
 | `variables` | 検証される値（変数）ごとの、取り方。`verifier`、`query`、`args`、`type`。検証の後に `verified` が付く |
@@ -51,7 +51,7 @@ claim の欄。
 | ファイル | 中身 | 書く所 |
 |---|---|---|
 | `formal/lean/Spec.lean` | `preamble`、宣言（`group` と説明を付ける）、`lean_order` の順の claims（定義、説明、命題）。`namespace Spec` | `lean`、`verify` |
-| `formal/lean/Specifications.lean` | 仕様のテンプレート、`specification_preamble`、対象ごとの仕様。`namespace Specifications`。検査の命令を後ろに付けて書くこともある（[verifiers/specification.md](verifiers/specification.md)、[verifiers/types.md](verifiers/types.md)、[verifiers/value_range.md](verifiers/value_range.md)、[verifiers/mapping.md](verifiers/mapping.md)） | `lean`、各検証器 |
+| `formal/lean/Specifications.lean` | 仕様のテンプレート、`specification_preamble`、対象ごとの仕様。`namespace Specifications`。検査の命令を後ろに付けて書くこともある（[verifiers/specification.md](verifiers/specification.md)、[verifiers/types.md](verifiers/types.md)、[verifiers/value_range.md](verifiers/value_range.md)、[verifiers/configuration.md](verifiers/configuration.md)、[verifiers/mapping.md](verifiers/mapping.md)） | `lean`、各検証器 |
 | `formal/lean/Values.lean` | 検証される値 | `verify`（[verifiers/lean_judge.md](verifiers/lean_judge.md)） |
 | `formal/lean/Theorems.lean` | 判定の付いた定理 | `verify`（同じ） |
 
