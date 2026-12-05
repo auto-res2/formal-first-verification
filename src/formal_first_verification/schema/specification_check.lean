@@ -48,3 +48,95 @@ elab "#print_interface " password:str id:ident : command => do
         pure s!"{id.getId} {(Json.mkObj [("input", input), ("output", output)]).compress}"
     catch _ => pure s!"{id.getId} error"
   logInfo s!"SPECIFICATION_INTERFACE {password.getString} {line}"
+
+open Lean Meta in
+/-- 入力の型を、右に入れ子の組（A × B × C）として、count 個に分ける。分けられなければ none。 -/
+partial def splitProduct (type : Expr) : Nat → MetaM (Option (List Expr))
+  | 0 | 1 => return some [type]
+  | count + 1 => do
+    let type ← whnf type
+    match_expr type with
+    | Prod first rest => return (← splitProduct rest count).map (first :: ·)
+    | _ => return none
+
+open Lean Meta in
+/-- 範囲の本体を、∧ で分ける。True は除く。 -/
+partial def rangeConjuncts (e : Expr) : List Expr :=
+  match e.and? with
+  | some (left, right) => rangeConjuncts left ++ rangeConjuncts right
+  | none => if e.isConstOf ``True then [] else [e]
+
+open Lean Meta in
+/-- 条件が、変数 x と、変数を含まない境界の比べなら、(Field の欄の名前, 境界) の並び。ほかの形は none。
+欄は ge、gt、le、lt、min_length（x ≠ "" と x ≠ [] は、長さ 1 以上）。 -/
+def rangeBounds (condition x : Expr) : MetaM (Option (List (String × Expr))) := do
+  let side := fun (subject bound : Expr) (kind : String) =>
+    if subject == x && !bound.hasFVar then some [(kind, bound)] else none
+  let either := fun (left right : Expr) (whenLeft whenRight : String) =>
+    (side left right whenLeft).orElse fun _ => side right left whenRight
+  let empty := fun (e : Expr) => e.consumeMData matches .lit (.strVal "") || e.consumeMData.isAppOfArity ``List.nil 1
+  match_expr condition with
+  | LE.le _ _ left right => return either left right "le" "ge"
+  | LT.lt _ _ left right => return either left right "lt" "gt"
+  | GE.ge _ _ left right => return either left right "ge" "le"
+  | GT.gt _ _ left right => return either left right "gt" "lt"
+  | Ne _ left right =>
+    return if left == x && empty right || right == x && empty left then some [("min_length", mkNatLit 1)] else none
+  | Membership.mem _ _ _ set element =>
+    if element != x || set.hasFVar then return none
+    let bounds := match set.getAppFn.constName?, set.getAppArgs with
+      | some ``Set.Icc, #[_, _, lower, upper] => some [("ge", lower), ("le", upper)]
+      | some ``Set.Ico, #[_, _, lower, upper] => some [("ge", lower), ("lt", upper)]
+      | some ``Set.Ioc, #[_, _, lower, upper] => some [("gt", lower), ("le", upper)]
+      | some ``Set.Ioo, #[_, _, lower, upper] => some [("gt", lower), ("lt", upper)]
+      | some ``Set.Ici, #[_, _, lower] => some [("ge", lower)]
+      | some ``Set.Ioi, #[_, _, lower] => some [("gt", lower)]
+      | some ``Set.Iic, #[_, _, upper] => some [("le", upper)]
+      | some ``Set.Iio, #[_, _, upper] => some [("lt", upper)]
+      | _, _ => none
+    return bounds
+  | _ => return none
+
+open Lean Meta in
+/-- 範囲（inputRange か outputRange）を、構成と値に当て、仕様の定義と、組の分解（fun _ (a, b) => …）をほどき、
+∧ で分けた条件ごとに JSON にする。arguments は、条件が含む変数の名前。bounds は、Field で書ける形のときだけ付く。 -/
+def rangeConditions (range configuration value : Expr) (inputs : Array Expr) : MetaM Json := do
+  let body := (← whnf range).beta #[configuration, value]
+  let body ← transform body (pre := fun e => do
+    match ← reduceMatcher? e with
+    | .reduced reduced => return .visit reduced.headBeta
+    | _ => return .continue)
+  let conditions ← (rangeConjuncts body).toArray.mapM fun condition => do
+    let mentioned := inputs.filter fun input => condition.containsFVar input.fvarId!
+    let names ← mentioned.mapM fun input => return Json.str (toString (← input.fvarId!.getUserName))
+    let bounds ← if h : mentioned.size = 1 then rangeBounds condition mentioned[0] else pure none
+    let fields : List (String × Json) := [("arguments", Json.arr names), ("text", Json.str (toString (← ppExpr condition)))]
+    match bounds with
+    | some list =>
+      let shown ← list.toArray.mapM fun (kind, bound) => return Json.mkObj [("kind", kind), ("bound", toString (← ppExpr bound))]
+      return Json.mkObj (fields ++ [("bounds", Json.arr shown)])
+    | none => return Json.mkObj fields
+  return Json.arr conditions
+
+open Lean Elab Command Meta in
+/-- 仕様の入力と出力の範囲を、∧ で分けた条件ごとに、1 行で出す。値の範囲の検証が、実験コードの Annotated と突き合わせるのに使う。
+arguments は、実験コードの、仕様の入力に当たる引数の名前（検証器が渡す）。入力の変数は、その名前にする。返り値の変数は result。 -/
+elab "#print_ranges " password:str id:ident arguments:ident* : command => do
+  let line ← try
+      let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo id
+      liftTermElabM do
+        let specification := mkConst name
+        let configuration ← mkAppM ``Specifications.Specification.configuration #[specification]
+        -- 入力の引数が無いときも、入力の値は要る。その変数は、条件の引数として数えない
+        let names := if arguments.isEmpty then #[`input] else arguments.map (·.getId)
+        let some types ← splitProduct (← mkAppM ``Specifications.Specification.Input #[specification]) names.size
+          | throwError "仕様の入力を、{names.size} 個の引数に分けられない"
+        withLocalDeclsDND (names.zip types.toArray) fun inputs => do
+          let value ← inputs.pop.foldrM (fun first rest => mkAppM ``Prod.mk #[first, rest]) inputs.back!
+          let input ← rangeConditions (← mkAppM ``Specifications.Specification.inputRange #[specification]) configuration value
+            (if arguments.isEmpty then #[] else inputs)
+          withLocalDeclD `result (← mkAppM ``Specifications.Specification.Output #[specification]) fun result => do
+            let output ← rangeConditions (← mkAppM ``Specifications.Specification.outputRange #[specification]) configuration result #[result]
+            pure s!"{id.getId} {(Json.mkObj [("input", input), ("output", output)]).compress}"
+    catch error => pure s!"{id.getId} error {(← error.toMessageData.toString).replace "\n" " "}"
+  logInfo s!"SPECIFICATION_RANGES {password.getString} {line}"

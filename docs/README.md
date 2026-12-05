@@ -33,6 +33,7 @@
 | [verifiers/lean_judge.md](verifiers/lean_judge.md) | Lean の検証器（claim ごとの判定、公理の扱い） | `verifiers/lean_judge.py`、`__main__.py` の `verify` |
 | [verifiers/specification.md](verifiers/specification.md) | 仕様 S の検査 | `verifiers/specification.py`、`schema/specification_check.lean` |
 | [verifiers/types.md](verifiers/types.md) | 型の検証（入出力） | `verifiers/types.py` |
+| [verifiers/value_range.md](verifiers/value_range.md) | 値の範囲の検証（入出力） | `verifiers/value_range.py` |
 | [verifiers/behavior.md](verifiers/behavior.md) | 振る舞いの検証（実行前） | `verifiers/behavior.py` |
 | [verifiers/mapping.md](verifiers/mapping.md) | 写像の検証（入出力の比べ、LLM as a judge） | `verifiers/mapping.py`、`observation/mapping_driver.py` |
 | [verifiers/file_access.md](verifiers/file_access.md) | 書き込みと読み込みの検証 | `verifiers/github.py` の `observed_writers` ほか |
@@ -52,6 +53,7 @@
 | `GitHub` | `agent_log_check`、`user_arxiv_ids` | [verifiers/agent_log.md](verifiers/agent_log.md) |
 | `仕様 S の検査` | `specification_check` | [verifiers/specification.md](verifiers/specification.md) |
 | `型の検証` | `type_check` | [verifiers/types.md](verifiers/types.md) |
+| `値の範囲の検証` | `range_check` | [verifiers/value_range.md](verifiers/value_range.md) |
 | `写像の検証` | `mapping_input_output_check`、`mapping_llm_judgement` | [verifiers/mapping.md](verifiers/mapping.md) |
 | `文献の照合` | `literature_check` | [verifiers/literature.md](verifiers/literature.md) |
 | （まだ問い合わせではない） | 関数 `check_behavior` | [verifiers/behavior.md](verifiers/behavior.md) |

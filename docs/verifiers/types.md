@@ -20,6 +20,7 @@
    - import の別名をほどく（`np` → `numpy`）。
    - ファイルの一番上の段の型の別名（`X = 注釈`、`X: TypeAlias = 注釈`、`type X = 注釈`）は、中身に置き換える。
    - 引用符で書いた注釈は、中身を読む。
+   - `Annotated[T, …]` は、`T` を読む。範囲（`Field` など）は、値の範囲の検証が見る（[value_range.md](value_range.md)）。
    - `Optional[X]`、`Union[...]`、`X | Y` は、まとめて Union にする。
    - `typing.List` などの古い名前は、`list` などに直す。
 3. 仕様の入力（右に入れ子の組 `A × B × C`）を、`inputs` の数に分ける。分けられなければ `fail`。入力の引数が無いときは、仕様の入力が `PUnit` なら `pass`。

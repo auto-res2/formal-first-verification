@@ -69,6 +69,32 @@ def interfaces() -> dict[str, dict]:
     return found
 
 
+def read_ranges(lean_output: str, password: str) -> dict[str, dict]:
+    """Lean の出力から、仕様ごとの範囲の条件（JSON）を読む。Lean が読めなかった仕様は、{"error": 理由}。合言葉の付いた行だけを読む。"""
+    return {name.removeprefix(NAMESPACE): json.loads(rest) if rest.startswith("{") else {"error": rest.removeprefix("error").strip()}
+            for name, rest in re.findall(rf"SPECIFICATION_RANGES {password} ([\w.]+) (.*)$", lean_output, re.M)}
+
+
+@functools.cache
+def ranges() -> dict[str, dict]:
+    """宣言の中の仕様 S の、入力と出力の範囲を、∧ で分けた条件。Lean が出す。
+
+    入力の変数の名前は、宣言の code.inputs の名前にする。code.inputs の無い仕様は、出さない。"""
+    record = json.loads(SCHEMA.read_text(encoding="utf-8"))
+    password = secrets.token_hex(16)
+    inputs = {entry["name"]: entry["code"]["inputs"] for entry in record["specifications"] if entry.get("code", {}).get("inputs") is not None}
+    lines = [f'#print_ranges "{password}" {NAMESPACE}{name} ' + " ".join(f"«{argument}»" for argument in arguments)
+             for name, arguments in inputs.items()]
+    path = claims.write_specifications(record, lines)
+    output = subprocess.run(["lake", "env", "lean", path.name], cwd=LEAN, capture_output=True, text=True).stdout
+    claims.write_specifications(record)
+    found = read_ranges(output, password)
+    missing = [name for name in inputs if name not in found]
+    if missing:
+        raise ValueError(f"範囲が出ていない仕様がある: {missing}\n{output[-2000:]}")
+    return found
+
+
 def specification_check(repository: str, mode: str, variable: str, name: str) -> dict:
     """仕様 S の検査の結果。built = 検査 1、declarationsOutsideLibrary = 検査 2、namesMissingFromLibrary = 検査 3。"""
     check = _checks()[name]
