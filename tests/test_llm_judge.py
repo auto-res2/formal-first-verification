@@ -2,6 +2,8 @@
 import io
 import json
 
+import pytest
+
 from formal_first_verification.verifiers import lean_judge, llm_judge
 
 SOURCE = '''import numpy
@@ -84,6 +86,20 @@ def test_the_judgement_shows_every_part_and_keeps_the_model_the_instruction_and_
     assert judgement["verdict"] == "different" and judgement["reason"] == "forwarded: about forwarded"
     assert judgement["forwardedItems"] == ["数のリテラル: 0.98（step の 2 行目）"] and judgement["model"] == "rikyu/some-model"
     assert len(judgement["instructionSha256"]) == 64 and json.loads(judgement["response"])["forwarded"]["verdict"] == "different"
+
+
+def test_an_answer_without_text_is_asked_again_and_gives_up_after_the_attempts(monkeypatch):
+    contents = [None, "", answer()]
+
+    def fake(request, timeout):
+        return io.BytesIO(json.dumps({"choices": [{"message": {"content": contents.pop(0)}}]}).encode())
+
+    monkeypatch.setenv(llm_judge.GATEWAY_KEY, "test-key")
+    monkeypatch.setattr(llm_judge.urllib.request, "urlopen", fake)
+    assert llm_judge.ask("some/model", "s", "d", "def step(): pass", "step()", [])["verdict"] == "same" and contents == []
+    contents.extend([None] * llm_judge.ANSWER_ATTEMPTS)
+    with pytest.raises(ValueError, match="本文の無い返答"):
+        llm_judge.ask("some/model", "s", "d", "def step(): pass", "step()", [])
 
 
 def test_no_forwarded_items_are_shown_as_none(monkeypatch):

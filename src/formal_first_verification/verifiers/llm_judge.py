@@ -61,6 +61,7 @@ Each verdict is "same", "different", or "inconclusive".
 - inconclusive: what is shown is not enough to decide, for example the code relies on a function that is not shown. The reason says what is missing."""
 VERDICTS = ("same", "different", "inconclusive")
 UNREADABLE = "LLM の返答を、決まった形で読めなかった"
+ANSWER_ATTEMPTS = 3
 
 
 def step_source(source: str, path: str, function_name: str) -> str:
@@ -103,8 +104,14 @@ def ask(model: str, specification_text: str, declaration_text: str, step_text: s
     request = urllib.request.Request(address, method="POST", headers={
         "Authorization": f"Bearer {os.environ[key]}", "Content-Type": "application/json"}, data=json.dumps({
             "model": name, "messages": [{"role": "system", "content": INSTRUCTION}, {"role": "user", "content": question}]}).encode())
-    with urllib.request.urlopen(request, timeout=600) as response:
-        answer = json.load(response)["choices"][0]["message"]["content"]
+    # 推論が長い LLM は、本文が無い返答（content が null）を返すことがある。判定が 1 つも無いので、聞き直す
+    for _ in range(ANSWER_ATTEMPTS):
+        with urllib.request.urlopen(request, timeout=600) as response:
+            answer = json.load(response)["choices"][0]["message"]["content"]
+        if answer:
+            break
+    else:
+        raise ValueError(f"LLM が、{ANSWER_ATTEMPTS} 回とも、本文の無い返答を返した")
     return read_answer(answer) | {"forwardedItems": forwarded, "model": model,
                                   "instructionSha256": hashlib.sha256(INSTRUCTION.encode()).hexdigest(), "response": answer}
 
