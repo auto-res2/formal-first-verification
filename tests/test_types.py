@@ -1,4 +1,9 @@
 """型の検証の確かめ。Lean は呼ばない。仕様の型は、MNIST の仕様 S から Lean が出したもの。"""
+import json
+
+import pytest
+
+from formal_first_verification.verifiers import types
 from formal_first_verification.verifiers.specification import read_interfaces
 from formal_first_verification.verifiers.types import check_function
 
@@ -148,3 +153,20 @@ def test_other_forms_of_the_chosen_types():
 def test_reasons_show_the_types_readably():
     source = ANNOTATED.replace("model: torch.nn.Sequential, features", "model: torch.nn.Module, features")
     assert check("fitSpec", "train_model", source) == {"verdict": "fail", "reason": "model: 仕様は Model、注釈は torch.nn.Module（表で選んだ型ではない）"}
+
+
+def test_the_code_location_is_read_from_the_behavior_of_the_specification(monkeypatch, tmp_path):
+    record = {"specifications": [{"name": "askSpec", "inputs": ["instance"]}, {"name": "brokenSpec"}],
+              "declarations": [{"lean": f'def L01.value : String := "{"a" * 40}"'}]}
+    schema = tmp_path / "claims.json"
+    schema.write_text(json.dumps(record), encoding="utf-8")
+    asked = []
+    monkeypatch.setattr(types, "SCHEMA", schema)
+    monkeypatch.setattr(types.specification, "behaviors", lambda: {"askSpec": {"file": "src/steps.py", "function": "ask_model"},
+                                                                    "brokenSpec": {"error": "文字の字面でない"}})
+    monkeypatch.setattr(types.github, "_gh", lambda *arguments: asked.append(arguments[-1]) or "def ask_model(instance): ...")
+    code, source = types.declared_code("owner/study", "askSpec")
+    assert code == {"path": "src/steps.py", "name": "ask_model", "inputs": ["instance"]} and source.startswith("def ask_model")
+    assert asked == [f"repos/owner/study/contents/src/steps.py?ref={'a' * 40}"]
+    with pytest.raises(ValueError, match="brokenSpec の振る舞いを読めない"):
+        types.declared_code("owner/study", "brokenSpec")

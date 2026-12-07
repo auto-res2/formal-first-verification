@@ -173,3 +173,19 @@ elab "#print_configuration " password:str id:ident : command => do
         pure s!"{id.getId} {(← configurationTerm configuration).compress}"
     catch error => pure s!"{id.getId} error {(← error.toMessageData.toString).replace "\n" " "}"
   logInfo s!"SPECIFICATION_CONFIGURATION {password.getString} {line}"
+
+open Lean Elab Command Meta in
+/-- 仕様の振る舞い（実験コードの場所）を、1 行で出す。実験コードを読む検証器が、どのファイルの、どの関数を読むかを決めるのに使う。 -/
+elab "#print_behavior " password:str id:ident : command => do
+  let line ← try
+      let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo id
+      liftTermElabM do
+        let behavior ← mkAppM ``Specifications.Specification.behavior #[mkConst name]
+        let text := fun (field : Name) => do
+          let .lit (.strVal value) ← whnf (← mkAppM field #[behavior]) | throwError "{field} が、文字の字面でない"
+          pure value
+        let file ← text ``Specifications.CodeLocation.file
+        let function ← text ``Specifications.CodeLocation.function
+        pure s!"{id.getId} {(Json.mkObj [("file", Json.str file), ("function", Json.str function)]).compress}"
+    catch error => pure s!"{id.getId} error {(← error.toMessageData.toString).replace "\n" " "}"
+  logInfo s!"SPECIFICATION_BEHAVIOR {password.getString} {line}"

@@ -7,7 +7,7 @@
 | 置き場 | 役目 |
 |---|---|
 | `src/formal_first_verification/schema/` | スキーマ。宣言のファイル（`formal/claims.json`）を読み、Lean のファイルに直す |
-| `src/formal_first_verification/verifiers/` | 各検証器。GitHub の検証器（検証される値を、run と artifact から取る）、Lean の検証器（claim ごとに真偽を出す）、仕様 S の検査、型の検証、値の範囲の検証、振る舞いの検証（実行前に、構文木で、実験の信頼性を損なう書き方を探す）、写像の検証（入出力の検証、LLM as a judge）、書き込みの検証、通信の検証、文献の照合、Agent のログの照合 |
+| `src/formal_first_verification/verifiers/` | 各検証器。GitHub の検証器（検証される値を、run と artifact から取る）、Lean の検証器（claim ごとに真偽を出す）、仕様 S の検査、型の検証、値の範囲の検証、構成の検証、振る舞いの検証（実行前に、構文木で、実験の信頼性を損なう書き方を探す）、LLM as a judge（機械的検証が見ていない所を、観点ごとに判定）、書き込みの検証、通信の検証、文献の照合、Agent のログの照合 |
 | `src/formal_first_verification/observation/` | 観測機構。実行の入口、プロセスの外で測る部分、OS の観測（ファイルの読み書き、外への接続、関数の呼び出しを、外から見る）、LLM の API との通信の中継、Agent のログの hook |
 
 テーマごとの説明（仕組み、見つけられないもの、テスト）は、[docs/](docs/README.md) にある。
@@ -53,7 +53,6 @@ uv run --no-project --with "git+https://github.com/auto-res2/formal-first-verifi
 | `llm_proxy` | LLM の API との通信の中継（上流の URL、鍵の環境変数の名前、実験に中継の場所を渡す環境変数の名前、番号）。鍵は、実験のプロセスに渡さない。上流が自前の推論サーバーなら、鍵の環境変数の名前は書かない |
 | `outputs` | artifact に入れる、実験の出力（ファイルかフォルダ）。書き込みは OS の観測で見る |
 | `watch_writes`、`watch_reads` | 書き込みと、読むために開くことを、OS の観測で見るファイルかフォルダ |
-| `mapping_checks` | 入出力の検証（今は使っていない） |
 
 ## 通信の検証
 
@@ -80,7 +79,7 @@ python -m formal_first_verification.observation.agent_log_hook   # hook の入�
 
 ## 仕様 S の検査
 
-仕様 S は、テンプレート（`schema/specification_template.lean`）の型で書く。欄は、構成、入力、出力、入力の範囲、出力の範囲、振る舞い。振る舞いの無い対象は、`none` と書く。
+仕様 S は、テンプレート（`schema/specification_template.lean`）の型で書く。欄は、構成、入力、出力、入力の範囲、出力の範囲、振る舞い。振る舞いは、実験コードそのもので、その場所（ファイルと、関数の名前）を書く。
 
 | 検査 | 見ること | 見る所 |
 |---|---|---|

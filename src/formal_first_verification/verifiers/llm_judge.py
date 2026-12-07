@@ -4,7 +4,8 @@
 判定は、観点ごとに same（仕様 S に反していない）、different（反している）、inconclusive（決められない）。same 以外は、理由が付く。
 全体の判定は、1 つでも different なら different。そうでなく、1 つでも inconclusive なら inconclusive。それ以外は same。
 LLM に見せるのは、仕様 S、宣言した呼び出し、工程の関数とそこから使う自前の関数、工程をつなぐ部分のファイル、構成の検証が回した項目。
-LLM の呼び方（Vercel の AI Gateway か RIKYU）は、写像の検証（mapping）と同じ。
+判定は、機械的検証とは別の枠で残す。宣言した引数が、実際に渡されたかは、ここでは見ない（宣言と、観測した呼び出しを比べる行が、別にある）。
+LLM は、Vercel の AI Gateway（鍵は VERCEL_AI_GATEWAY_API_KEY）か、RIKYU（名前を「rikyu/<名前>」と書く。鍵は RIKYU_API_KEY）で呼ぶ。
 """
 import ast
 import hashlib
@@ -16,8 +17,12 @@ from pathlib import Path
 
 from ..schema import claims
 from ..schema.claims import SCHEMA
-from . import code_reading, configuration, github, mapping, types
+from . import code_reading, configuration, github, types
 
+GATEWAY = "https://ai-gateway.vercel.sh/v1/chat/completions"
+GATEWAY_KEY = "VERCEL_AI_GATEWAY_API_KEY"
+# LLM の名前の頭で、呼ぶ先を決める。「rikyu/<名前>」は RIKYU、それ以外は Vercel の AI Gateway
+RIKYU_PREFIX, RIKYU, RIKYU_KEY = "rikyu/", "https://api.rikyu.r-ccs.riken.jp/v1/chat/completions", "RIKYU_API_KEY"
 VIEWPOINTS = ("forwarded", "data_specific_branch", "data_leak", "selection_by_evaluation", "other")
 INSTRUCTION = """You are reviewing experiment code against its formal specification. Mechanical checks have already run. You judge only what they cannot decide.
 
@@ -93,8 +98,8 @@ def ask(model: str, specification_text: str, declaration_text: str, step_text: s
     question = (f"Specification (Lean 4):\n\n{specification_text}\n\nDeclared call (Lean 4):\n\n{declaration_text}\n\n"
                 f"Step function and the functions it uses (Python):\n\n{step_text}\n\nFile that connects the steps (Python):\n\n{connecting_text}\n\n"
                 f"Forwarded items:\n\n{items}")
-    rikyu = model.startswith(mapping.RIKYU_PREFIX)
-    address, key, name = (mapping.RIKYU, mapping.RIKYU_KEY, model.removeprefix(mapping.RIKYU_PREFIX)) if rikyu else (mapping.GATEWAY, mapping.GATEWAY_KEY, model)
+    rikyu = model.startswith(RIKYU_PREFIX)
+    address, key, name = (RIKYU, RIKYU_KEY, model.removeprefix(RIKYU_PREFIX)) if rikyu else (GATEWAY, GATEWAY_KEY, model)
     request = urllib.request.Request(address, method="POST", headers={
         "Authorization": f"Bearer {os.environ[key]}", "Content-Type": "application/json"}, data=json.dumps({
             "model": name, "messages": [{"role": "system", "content": INSTRUCTION}, {"role": "user", "content": question}]}).encode())

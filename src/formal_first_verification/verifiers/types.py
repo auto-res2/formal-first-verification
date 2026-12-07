@@ -261,20 +261,23 @@ def check_function(interface: dict, source: str, function: str, inputs: list[str
 
 
 def declared_code(repository: str, specification_name: str) -> tuple[dict, str]:
-    """宣言の code（path、name、inputs）と、宣言した commit の、そのファイルの中身。"""
+    """仕様の振る舞いが指す実験コード（path、name）、仕様の入力に当たる引数の名前（inputs）と、宣言した commit の、そのファイルの中身。"""
     record = json.loads(SCHEMA.read_text(encoding="utf-8"))
     declared = next(entry for entry in record["specifications"] if entry["name"] == specification_name)
+    behavior = specification.behaviors()[specification_name]
+    if "error" in behavior:
+        raise ValueError(f"Lean で、仕様 {specification_name} の振る舞いを読めない（{behavior['error']}）")
     commit = re.search(r'def L01\.value : String := "([0-9a-f]{40})"', "\n".join(entry["lean"] for entry in record["declarations"])).group(1)
-    source = github._gh("api", "-H", "Accept: application/vnd.github.raw", f"repos/{repository}/contents/{declared['code']['path']}?ref={commit}")
-    return declared["code"], source
+    source = github._gh("api", "-H", "Accept: application/vnd.github.raw", f"repos/{repository}/contents/{behavior['file']}?ref={commit}")
+    return {"path": behavior["file"], "name": behavior["function"], "inputs": declared.get("inputs")}, source
 
 
 def type_check(repository: str, mode: str, variable: str, specification_name: str) -> dict:
     """型の検証の結果。verdict は、pass か fail。reason は、fail のときの理由。
 
-    実験コードは、宣言した commit のものを読む。仕様の入力に当たる引数の名前は、宣言の code.inputs から読む。"""
+    実験コードは、宣言した commit のものを読む。仕様の入力に当たる引数の名前は、宣言の inputs から読む。"""
     code, source = declared_code(repository, specification_name)
-    return check_function(specification.interfaces()[specification_name], source, code["name"], code.get("inputs"))
+    return check_function(specification.interfaces()[specification_name], source, code["name"], code["inputs"])
 
 
 QUERIES = {"型の検証": {"type_check": type_check}}

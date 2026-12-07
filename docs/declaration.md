@@ -20,7 +20,7 @@
 | `axioms` | 許す公理（Lean の標準の 3 つ） |
 | `main_claim` | メインの claim の `id` |
 | `specification_preamble` | 仕様 S が使う宣言（ライブラリの部品 `axiom Library.<ライブラリでの名前>`、型） |
-| `specifications` | 対象ごとの仕様 S。`id`、`name`、`explanation`、`lean`、`code`（`path`、`name`、`inputs`） |
+| `specifications` | 対象ごとの仕様 S。`id`、`name`、`explanation`、`lean`、`inputs`（仕様の入力に当たる、実験コードの関数の引数の名前） |
 
 claim の欄。
 
@@ -51,7 +51,7 @@ claim の欄。
 | ファイル | 中身 | 書く所 |
 |---|---|---|
 | `formal/lean/Spec.lean` | `preamble`、宣言（`group` と説明を付ける）、`lean_order` の順の claims（定義、説明、命題）。`namespace Spec` | `lean`、`verify` |
-| `formal/lean/Specifications.lean` | 仕様のテンプレート、`specification_preamble`、対象ごとの仕様。`namespace Specifications`。検査の命令を後ろに付けて書くこともある（[verifiers/specification.md](verifiers/specification.md)、[verifiers/types.md](verifiers/types.md)、[verifiers/value_range.md](verifiers/value_range.md)、[verifiers/configuration.md](verifiers/configuration.md)、[verifiers/mapping.md](verifiers/mapping.md)） | `lean`、各検証器 |
+| `formal/lean/Specifications.lean` | 仕様のテンプレート、`specification_preamble`、対象ごとの仕様。`namespace Specifications`。検査の命令を後ろに付けて書くこともある（[verifiers/specification.md](verifiers/specification.md)、[verifiers/types.md](verifiers/types.md)、[verifiers/value_range.md](verifiers/value_range.md)、[verifiers/configuration.md](verifiers/configuration.md)） | `lean`、各検証器 |
 | `formal/lean/Values.lean` | 検証される値 | `verify`（[verifiers/lean_judge.md](verifiers/lean_judge.md)） |
 | `formal/lean/Theorems.lean` | 判定の付いた定理 | `verify`（同じ） |
 
@@ -60,14 +60,14 @@ claim の欄。
 
 ## 仕様 S のテンプレート
 
-`schema/specification_template.lean` の `structure Specification`。
+`schema/specification_template.lean` の `structure Specification` と `structure CodeLocation`。
 
 | 欄 | 中身 |
 |---|---|
 | `Configuration`、`configuration` | 構成の型と、その値（何を使うか） |
 | `Input`、`Output` | 入力と出力の型 |
 | `inputRange`、`outputRange` | 入力と出力の範囲 |
-| `behavior` | 振る舞い（`Option`）。振る舞いが無い対象（データ構造）は `none` と明示する |
+| `behavior` | 振る舞い。実験コードそのもの。ここには、その場所（`CodeLocation` の `file` と `function`）を、文字の字面で書く。どの版かは、宣言の commit で決まる |
 
 ## execution.json の欄
 
@@ -81,7 +81,6 @@ claim の欄。
 | `llm_proxy` | LLM の API との通信の中継 | [observation/llm_proxy.md](observation/llm_proxy.md) |
 | `outputs` | artifact に入れる、実験の出力（ファイルかフォルダ）。書き込みも見る | [observation/run.md](observation/run.md)、[observation/os_trace.md](observation/os_trace.md) |
 | `watch_writes`、`watch_reads` | 書き込みと、読むために開くことを、OS の観測で見るファイルかフォルダ | [observation/os_trace.md](observation/os_trace.md) |
-| `mapping_checks` | 入出力の検証の入力の決め方（今は使っていない） | [verifiers/mapping.md](verifiers/mapping.md) |
 
 ## 見つけられないもの
 

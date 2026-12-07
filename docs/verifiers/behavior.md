@@ -12,7 +12,7 @@
 ## 入力
 
 - 問い合わせ `behavior_check`（`args`: `specification_name`）。
-- 宣言の `specifications[].code`（`path`、`name`）。型の検証と同じ（[types.md](types.md)）。
+- 実験コードの場所（仕様の `behavior`）。型の検証と同じ（[types.md](types.md)）。
 - 実験コードは、宣言の commit（`L01.value`）のものを、GitHub から読む。
 
 ## 仕組み

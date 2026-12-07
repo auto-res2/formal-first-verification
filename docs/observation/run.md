@@ -2,7 +2,7 @@
 
 役目: 宣言が指定する commit の中身だけで、実験を実行する。実験コードの外で測ったものと、観測したものを、`run-output/` に集める。
 
-元のコード: `observation/run.py`、`observation/library_names.py`、`observation/mapping_driver.py`、`observation/sanity_sbml.py`、`npz.py`。
+元のコード: `observation/run.py`、`observation/library_names.py`、`observation/sanity_sbml.py`、`npz.py`。
 
 ## 入力
 
@@ -46,8 +46,7 @@
    - 推論サーバーがあれば、そのプロセスの木も、同じ間隔で別に測る。実験が終わったら、サーバーを止め、`inference_server.json` と `inference_server.log` を書く。
 8. `environment.json` を書く。OS、カーネル、CPU、コアの数、メモリ、GPU。実験コードではなく、ここで測る。
 9. `code.json` を書く。言語と版、入っているライブラリと版、git から入れたライブラリの取得元と commit、`setup_command`、`command`、渡した環境変数。
-10. `mapping_outputs.json` を書く。入出力の検証の入力で、実験コードの関数を呼んだ出力（[../verifiers/mapping.md](../verifiers/mapping.md)）。
-11. `outputs` のファイルを、`run-output/outputs/` に写す。
+10. `outputs` のファイルを、`run-output/outputs/` に写す。
 
 ## 出力（run-output/）
 
@@ -59,7 +58,6 @@
 | `llm_exchanges.jsonl` | 中継 | `llm_exchange_check`、`llm_response_values`、`chat_template_check` |
 | `usage.json`、`environment.json`、`code.json`、`repository_commit.json` | `execute`、`run` | `artifact_json` |
 | `library_names.json` | `run` | `specification_check` |
-| `mapping_outputs.json` | `execute` | `mapping_input_output_check` |
 | `outputs/` | `execute`（写し） | `experiment_output`、`output_json_values`、`file_array_checksums`、`llm_exchange_check`、`submission_check` |
 
 ## 見つけられないもの

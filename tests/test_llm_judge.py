@@ -73,11 +73,11 @@ def test_the_judgement_shows_every_part_and_keeps_the_model_the_instruction_and_
         sent["url"], sent["body"], sent["authorization"] = request.full_url, json.loads(request.data), request.get_header("Authorization")
         return io.BytesIO(json.dumps({"choices": [{"message": {"content": answer(forwarded="different")}}]}).encode())
 
-    monkeypatch.setenv(llm_judge.mapping.RIKYU_KEY, "test-key")
+    monkeypatch.setenv(llm_judge.RIKYU_KEY, "test-key")
     monkeypatch.setattr(llm_judge.urllib.request, "urlopen", fake)
     judgement = llm_judge.ask("rikyu/some-model", "def s : Specification := ...", "def C10.value : Metric := ...", "def step(x):\n    return x * 0.98",
                               "print(step(1))", ["数のリテラル: 0.98（step の 2 行目）"])
-    assert sent["url"] == llm_judge.mapping.RIKYU and sent["authorization"] == "Bearer test-key" and sent["body"]["model"] == "some-model"
+    assert sent["url"] == llm_judge.RIKYU and sent["authorization"] == "Bearer test-key" and sent["body"]["model"] == "some-model"
     assert sent["body"]["messages"][0]["content"] == llm_judge.INSTRUCTION
     question = sent["body"]["messages"][1]["content"]
     assert all(part in question for part in ["def s : Specification", "def C10.value", "def step(x)", "print(step(1))", "- 数のリテラル: 0.98"])
@@ -93,7 +93,7 @@ def test_no_forwarded_items_are_shown_as_none(monkeypatch):
         sent["body"] = json.loads(request.data)
         return io.BytesIO(json.dumps({"choices": [{"message": {"content": answer()}}]}).encode())
 
-    monkeypatch.setenv(llm_judge.mapping.GATEWAY_KEY, "test-key")
+    monkeypatch.setenv(llm_judge.GATEWAY_KEY, "test-key")
     monkeypatch.setattr(llm_judge.urllib.request, "urlopen", fake)
     llm_judge.ask("some/model", "s", "d", "def step(): pass", "step()", [])
     assert sent["body"]["messages"][1]["content"].endswith("Forwarded items:\n\n(none)")

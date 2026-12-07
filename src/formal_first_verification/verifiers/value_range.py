@@ -125,9 +125,9 @@ def compare_ranges(ranges: dict, source: str, function_name: str, inputs: list[s
 def range_check(repository: str, mode: str, variable: str, specification_name: str) -> dict:
     """値の範囲の検証の結果。verdict は、pass か fail。reason は、fail のときの理由。notChecked は、見なかった仕様の条件と、その訳。
 
-    実験コードは、宣言した commit のものを読む。仕様の入力に当たる引数の名前は、宣言の code.inputs から読む。"""
+    実験コードは、宣言した commit のものを読む。仕様の入力に当たる引数の名前は、宣言の inputs から読む。"""
     code, source = declared_code(repository, specification_name)
-    if code.get("inputs") is None:
+    if code["inputs"] is None:
         return {"verdict": FAIL, "reason": "仕様の入力に当たる引数が、宣言されていない", "notChecked": []}
     return compare_ranges(specification.ranges()[specification_name], source, code["name"], code["inputs"])
 

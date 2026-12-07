@@ -47,7 +47,7 @@ workflow は、テンプレート（実験リポジトリの `.github/workflows/
 | 文書 | テーマ | 元のコード |
 |---|---|---|
 | [declaration.md](declaration.md) | 宣言のファイル（`claims.json`、`execution.json`）と、Lean への変換 | `schema/claims.py`、`schema/specification_template.lean` |
-| [observation/run.md](observation/run.md) | 実行の入口。commit の取り出し、データの用意、プロセスの外で測る部分、`run-output/` に集めるもの | `observation/run.py`、`library_names.py`、`mapping_driver.py`、`sanity_sbml.py`、`npz.py` |
+| [observation/run.md](observation/run.md) | 実行の入口。commit の取り出し、データの用意、プロセスの外で測る部分、`run-output/` に集めるもの | `observation/run.py`、`library_names.py`、`sanity_sbml.py`、`npz.py` |
 | [observation/os_trace.md](observation/os_trace.md) | OS の観測（ファイルの読み書きと、外への接続） | `observation/os_trace.py` |
 | [observation/llm_proxy.md](observation/llm_proxy.md) | LLM の API との通信の中継 | `observation/llm_proxy.py` |
 | [observation/inference_server.md](observation/inference_server.md) | 自前の推論サーバーの用意、起動、測定、記録 | `observation/run.py` の `_start_inference_server` ほか |
@@ -59,7 +59,6 @@ workflow は、テンプレート（実験リポジトリの `.github/workflows/
 | [verifiers/value_range.md](verifiers/value_range.md) | 値の範囲の検証（入出力） | `verifiers/value_range.py` |
 | [verifiers/configuration.md](verifiers/configuration.md) | 構成の検証（実行前） | `verifiers/configuration.py`、`verifiers/code_reading.py` |
 | [verifiers/behavior.md](verifiers/behavior.md) | 振る舞いの検証（実行前） | `verifiers/behavior.py`、`verifiers/code_reading.py` |
-| [verifiers/mapping.md](verifiers/mapping.md) | 写像の検証（入出力の比べ、LLM as a judge） | `verifiers/mapping.py`、`observation/mapping_driver.py` |
 | [verifiers/llm_judge.md](verifiers/llm_judge.md) | LLM as a judge（機械的検証が見ていない所を、観点ごとに判定） | `verifiers/llm_judge.py` |
 | [verifiers/file_access.md](verifiers/file_access.md) | 書き込みと読み込みの検証 | `verifiers/github.py` の `observed_writers` ほか |
 | [verifiers/communication.md](verifiers/communication.md) | 通信の検証（レスポンスの欄の値、chat template の照合を含む）と、提出の照合 | `verifiers/github.py` の `llm_exchange_check` ほか |
@@ -81,6 +80,5 @@ workflow は、テンプレート（実験リポジトリの `.github/workflows/
 | `値の範囲の検証` | `range_check` | [verifiers/value_range.md](verifiers/value_range.md) |
 | `構成の検証` | `configuration_check` | [verifiers/configuration.md](verifiers/configuration.md) |
 | `振る舞いの検証` | `behavior_check` | [verifiers/behavior.md](verifiers/behavior.md) |
-| `写像の検証` | `mapping_input_output_check`、`mapping_llm_judgement` | [verifiers/mapping.md](verifiers/mapping.md) |
 | `LLM as a judge` | `code_llm_judgement` | [verifiers/llm_judge.md](verifiers/llm_judge.md) |
 | `文献の照合` | `literature_check` | [verifiers/literature.md](verifiers/literature.md) |

@@ -79,10 +79,10 @@ def read_ranges(lean_output: str, password: str) -> dict[str, dict]:
 def ranges() -> dict[str, dict]:
     """宣言の中の仕様 S の、入力と出力の範囲を、∧ で分けた条件。Lean が出す。
 
-    入力の変数の名前は、宣言の code.inputs の名前にする。code.inputs の無い仕様は、出さない。"""
+    入力の変数の名前は、宣言の inputs の名前にする。inputs の無い仕様は、出さない。"""
     record = json.loads(SCHEMA.read_text(encoding="utf-8"))
     password = secrets.token_hex(16)
-    inputs = {entry["name"]: entry["code"]["inputs"] for entry in record["specifications"] if entry.get("code", {}).get("inputs") is not None}
+    inputs = {entry["name"]: entry["inputs"] for entry in record["specifications"] if entry.get("inputs") is not None}
     lines = [f'#print_ranges "{password}" {NAMESPACE}{name} ' + " ".join(f"«{argument}»" for argument in arguments)
              for name, arguments in inputs.items()]
     path = claims.write_specifications(record, lines)
@@ -114,6 +114,28 @@ def configurations() -> dict[str, dict]:
     missing = [name for name in names if name not in found]
     if missing:
         raise ValueError(f"構成が出ていない仕様がある: {missing}\n{output[-2000:]}")
+    return found
+
+
+def read_behaviors(lean_output: str, password: str) -> dict[str, dict]:
+    """Lean の出力から、仕様ごとの振る舞い（実験コードの file と function）を読む。Lean が読めなかった仕様は、{"error": 理由}。合言葉の付いた行だけを読む。"""
+    return {name.removeprefix(NAMESPACE): json.loads(rest) if rest.startswith("{") else {"error": rest.removeprefix("error").strip()}
+            for name, rest in re.findall(rf"SPECIFICATION_BEHAVIOR {password} ([\w.]+) (.*)$", lean_output, re.M)}
+
+
+@functools.cache
+def behaviors() -> dict[str, dict]:
+    """宣言の中の仕様 S の、振る舞い（実験コードの場所）。Lean が出す。"""
+    record = json.loads(SCHEMA.read_text(encoding="utf-8"))
+    password = secrets.token_hex(16)
+    names = [specification["name"] for specification in record["specifications"]]
+    path = claims.write_specifications(record, [f'#print_behavior "{password}" {NAMESPACE}{name}' for name in names])
+    output = subprocess.run(["lake", "env", "lean", path.name], cwd=LEAN, capture_output=True, text=True).stdout
+    claims.write_specifications(record)
+    found = read_behaviors(output, password)
+    missing = [name for name in names if name not in found]
+    if missing:
+        raise ValueError(f"振る舞いが出ていない仕様がある: {missing}\n{output[-2000:]}")
     return found
 
 

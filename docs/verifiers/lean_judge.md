@@ -58,7 +58,7 @@
 
 ## テスト
 
-- `tests/test_mapping.py` の後半（Lean の出力は作り物）。
+- `tests/test_lean_judge.py`（Lean の出力は作り物）。
   - LLM の判定の行が別の枠になり、頼る行に印が付く。
   - `different` は偽になり、LLM の理由が残る。
   - `inconclusive` の行は定理を書かず、それに頼る行が `inconclusive` になる。

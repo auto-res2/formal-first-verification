@@ -2,16 +2,16 @@
 
 役目: 仕様 S の入力と出力の型と、実験コードの関数の型注釈が、型の対応表で対応するかを見る。判定は、`pass` か `fail`。
 
-元のコード: `verifiers/types.py`、`verifiers/specification.py` の `interfaces`、`schema/specification_check.lean` の `#print_interface`。
+元のコード: `verifiers/types.py`、`verifiers/specification.py` の `interfaces` と `behaviors`、`schema/specification_check.lean` の `#print_interface` と `#print_behavior`。
 
 ## 入力
 
 - 問い合わせ `type_check`（`args`: `specification_name`）。
-- 宣言の `specifications[].code`。
-  - `path`: 実験コードのファイル。
-  - `name`: 関数の名前。
-  - `inputs`: 仕様の入力に当たる引数の名前を、順に並べたもの。設定値の引数は、入れない。
-- 実験コードは、宣言の commit（`L01.value`）のものを、GitHub から読む。
+- 実験コードの場所: 仕様の `behavior`（`file` = 実験コードのファイル、`function` = 関数の名前）。
+  - `Specifications.lean` に `#print_behavior` を付けて Lean に通し、文字の字面を出させる（`verifiers/specification.py` の `behaviors`）。
+  - 字面でない書き方（`"src/" ++ "x.py"` など）は、読まない。値が取れず、その値を使う claim は、未検証になる。
+- 宣言の `specifications[].inputs`: 仕様の入力に当たる引数の名前を、順に並べたもの。設定値の引数は、入れない。
+- 実験コードは、宣言の commit（`L01.value`）のものを、GitHub から読む。ファイルが無いときも、値が取れない。
 
 ## 仕組み
 
