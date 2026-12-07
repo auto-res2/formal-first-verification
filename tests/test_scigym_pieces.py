@@ -52,10 +52,11 @@ def test_a_parquet_is_split_into_inputs_and_answers(tmp_path, monkeypatch):
                "files": [{"column": "partial", "name": "partial.xml", "places": ["data/inputs", "data/answers"]},
                          {"column": "truth_xml", "name": "truth.xml", "places": ["data/answers"], "test": True},
                          {"column": "truth_sedml", "name": "truth.sedml", "places": ["data/answers"], "test": True}],
-               "sanity": {"generator": "sbml", "count": 2}}
+               "sanity": {"generator": "sbml", "extra_species_counts": [0, 40]}}
     prepared = run._prepare_dataset(dataset, "sanity")
     assert sorted(path.name for path in Path("data/inputs/SANITY0000").iterdir()) == ["partial.xml"]
     assert sorted(path.name for path in Path("data/answers/SANITY0001").iterdir()) == ["partial.xml", "truth.sedml", "truth.xml"]
+    assert [Path(f"data/inputs/SANITY000{n}/partial.xml").read_text().count("<species ") for n in (0, 1)] == [3, 43]
     assert [field["name"] for field in prepared["fields"]] == ["folder_name", "truth_xml", "partial", "truth_sedml"]
     assert {field["count"] for field in prepared["fields"]} == {2}
     # 正解だけにある行（反応の行）は記録し、入力にもある行（種の行）は記録しない

@@ -1,13 +1,14 @@
 """試運転の合成データ（SBML のモデル）。本番のデータを使わずに、同じ形の表を作る。
 
 モデルは、種 A、B、C と、反応 A→B、B→C（質量作用）。行ごとに、反応の速さを変える。
+行ごとに、反応に出ない種を足せる（extra_species_counts。長い入力の行を作るため）。
 列は、SciGym のデータセット（folder_name、truth_xml、partial、truth_sedml）と同じ。partial は、正解のモデルから反応を除いたもの。
 """
 
 
-def _sbml(model_id: str, rates: list[float], reactions: bool) -> str:
+def _sbml(model_id: str, rates: list[float], reactions: bool, extra_species_count: int) -> str:
     species = "".join(f'<species id="{name}" compartment="cell" initialConcentration="{amount}" hasOnlySubstanceUnits="false" '
-                      'boundaryCondition="false" constant="false"/>' for name, amount in (("A", 1.0), ("B", 0.0), ("C", 0.0)))
+                      'boundaryCondition="false" constant="false"/>' for name, amount in [("A", 1.0), ("B", 0.0), ("C", 0.0)] + [(f"X{n}", 0.0) for n in range(extra_species_count)])
     parameters = "".join(f'<parameter id="k{n}" value="{rate}" constant="true"/>' for n, rate in enumerate(rates))
     listed = "".join(
         f'<reaction id="r{n}" reversible="false" fast="false"><listOfReactants><speciesReference species="{source}" stoichiometry="1" '
@@ -27,6 +28,7 @@ def _sedml(model_id: str) -> str:
             '<algorithm kisaoID="KISAO:0000019"/></uniformTimeCourse></listOfSimulations>\n</sedML>\n')
 
 
-def rows(count: int) -> list[dict]:
-    return [{"folder_name": f"SANITY{n:04d}", "truth_xml": _sbml(f"sanity{n}", [0.5 + n / 10, 0.2], reactions=True),
-             "partial": _sbml(f"sanity{n}", [0.5 + n / 10, 0.2], reactions=False), "truth_sedml": _sedml(f"sanity{n}")} for n in range(count)]
+def rows(extra_species_counts: list[int]) -> list[dict]:
+    return [{"folder_name": f"SANITY{n:04d}", "truth_xml": _sbml(f"sanity{n}", [0.5 + n / 10, 0.2], True, extra),
+             "partial": _sbml(f"sanity{n}", [0.5 + n / 10, 0.2], False, extra), "truth_sedml": _sedml(f"sanity{n}")}
+            for n, extra in enumerate(extra_species_counts)]

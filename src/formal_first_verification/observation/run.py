@@ -81,7 +81,7 @@ def _prepare_parquet(dataset: dict, mode: str) -> dict:
     path = Path(dataset["path"])
     path.parent.mkdir(parents=True, exist_ok=True)
     if mode == "sanity":
-        rows = {"sbml": sanity_sbml.rows}[dataset["sanity"]["generator"]](dataset["sanity"]["count"])
+        rows = {"sbml": sanity_sbml.rows}[dataset["sanity"]["generator"]](dataset["sanity"]["extra_species_counts"])
         parquet.write_table(arrow.Table.from_pylist(rows), path)
         location = f"sanity:{dataset['name']}"
     else:
