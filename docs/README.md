@@ -60,6 +60,7 @@ workflow は、テンプレート（実験リポジトリの `.github/workflows/
 | [verifiers/configuration.md](verifiers/configuration.md) | 構成の検証（実行前） | `verifiers/configuration.py`、`verifiers/code_reading.py` |
 | [verifiers/behavior.md](verifiers/behavior.md) | 振る舞いの検証（実行前） | `verifiers/behavior.py`、`verifiers/code_reading.py` |
 | [verifiers/mapping.md](verifiers/mapping.md) | 写像の検証（入出力の比べ、LLM as a judge） | `verifiers/mapping.py`、`observation/mapping_driver.py` |
+| [verifiers/llm_judge.md](verifiers/llm_judge.md) | LLM as a judge（機械的検証が見ていない所を、観点ごとに判定） | `verifiers/llm_judge.py` |
 | [verifiers/file_access.md](verifiers/file_access.md) | 書き込みと読み込みの検証 | `verifiers/github.py` の `observed_writers` ほか |
 | [verifiers/communication.md](verifiers/communication.md) | 通信の検証（レスポンスの欄の値、chat template の照合を含む）と、提出の照合 | `verifiers/github.py` の `llm_exchange_check` ほか |
 | [verifiers/agent_log.md](verifiers/agent_log.md) | agent のログの照合（改変、テストデータを見ていないか、利用者が示した文献） | `verifiers/agent_log.py`、`verifiers/github.py` の `agent_log_check` ほか |
@@ -81,4 +82,5 @@ workflow は、テンプレート（実験リポジトリの `.github/workflows/
 | `構成の検証` | `configuration_check` | [verifiers/configuration.md](verifiers/configuration.md) |
 | `振る舞いの検証` | `behavior_check` | [verifiers/behavior.md](verifiers/behavior.md) |
 | `写像の検証` | `mapping_input_output_check`、`mapping_llm_judgement` | [verifiers/mapping.md](verifiers/mapping.md) |
+| `LLM as a judge` | `code_llm_judgement` | [verifiers/llm_judge.md](verifiers/llm_judge.md) |
 | `文献の照合` | `literature_check` | [verifiers/literature.md](verifiers/literature.md) |

@@ -3,6 +3,7 @@
   run      宣言（formal/claims.json）が指定する commit を取り出し、その中身だけで実験を実行する
   execute  データを用意し、実験を実行し、観測したものを run-output/ に集める（取り出した commit の中で呼ばれる）
 """
+import atexit
 import hashlib
 import json
 import math
@@ -336,6 +337,7 @@ def execute(mode: str) -> None:
     server = config.get("inference_server")
     if server:
         server_process, server_record = _start_inference_server(server)
+        atexit.register(server_process.kill)  # どこで止まっても、サーバーを残さない（止めた後なら、何もしない）
     proxy = config.get("llm_proxy")
     if proxy:
         started = _start_llm_proxy(proxy)
@@ -355,8 +357,6 @@ def execute(mode: str) -> None:
     finally:
         if proxy:
             started.terminate()
-        if server:
-            server_process.kill()  # 実験が失敗して、止めていないときに、残さない
     _write("usage.json", usage | {"configured": parallelism})
     _write("environment.json", _environment())
 
