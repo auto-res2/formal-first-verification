@@ -7,12 +7,9 @@ import json
 import tarfile
 import threading
 import urllib.request
-import zipfile
 from fractions import Fraction
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-
-import pytest
 
 from formal_first_verification.observation import llm_proxy, run
 from formal_first_verification.verifiers import agent_log, github, literature
@@ -66,23 +63,6 @@ def test_a_parquet_is_split_into_inputs_and_answers(tmp_path, monkeypatch):
     digest = lambda line: hashlib.sha256(line.strip().encode()).hexdigest()
     assert digest(next(line for line in truth if "<reaction " in line)) in prepared["testLineSha256s"]
     assert digest(next(line for line in truth if "<listOfSpecies>" in line)) not in prepared["testLineSha256s"]
-
-
-def artifact(tmp_path, files):
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
-        for name, text in files.items():
-            archive.writestr(name, text)
-    return zipfile.ZipFile(io.BytesIO(buffer.getvalue()))
-
-
-@pytest.fixture
-def stored(monkeypatch, tmp_path):
-    def store(files):
-        opened = artifact(tmp_path, files)
-        monkeypatch.setattr(github, "_evidence_run", lambda repository, mode: {"id": 1})
-        monkeypatch.setattr(github, "_artifact", lambda repository, run_id: opened)
-    return store
 
 
 def exchange(prompt, content, status=200, temperature=0):

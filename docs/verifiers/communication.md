@@ -2,7 +2,7 @@
 
 役目: 実験が外とした通信を、中継の記録と OS の観測の記録から取り、実験の出力と照らす。
 
-元のコード: `verifiers/github.py` の `observed_connections`、`llm_exchange_check`、`submission_check`。記録の取り方は、[../observation/llm_proxy.md](../observation/llm_proxy.md) と [../observation/os_trace.md](../observation/os_trace.md)。
+元のコード: `verifiers/github.py` の `observed_connections`、`llm_exchange_check`、`llm_response_values`、`chat_template_check`、`submission_check`。記録の取り方は、[../observation/llm_proxy.md](../observation/llm_proxy.md) と [../observation/os_trace.md](../observation/os_trace.md)。
 
 ## 入力
 
@@ -40,6 +40,47 @@
 | `promptWithoutInputCount` | 用意した入力を、文の中に含まないプロンプトの数 |
 | `answerLineCount` | 送ったプロンプトの行のうち、正解だけにある行の数 |
 
+## llm_response_values
+
+中継が記録した、成功した（状態が 200 の）レスポンスごとに、指定した欄の値を、記録の順に並べて返す。推論サーバーが応答に入れる値（実際に使われた設定値、切り詰めの有無、キャッシュから使い回したトークンの数）を読むのに使う。欄の名前は、サーバーの種類で違うので、引数で渡す。
+
+| 引数 | 中身 |
+|---|---|
+| `keys` | レスポンスの本文の中で、値がある場所（キーの並び） |
+| `fields` | 空なら、その場所の値を、そのまま返す。空でなければ、その場所の値（欄の集まり）から、この欄だけを、この順に、JSON の文字で並べたものを返す |
+
+llama.cpp のサーバー（詳しいログの設定で起動したもの）での例。
+
+| 読むもの | `keys` | `fields` | 型 |
+|---|---|---|---|
+| シード | `["__verbose", "generation_settings", "seed"]` | `[]` | `List ℕ` |
+| サンプリングの設定値 | `["__verbose", "generation_settings"]` | `["temperature", "top_k", "top_p", "min_p", "repeat_penalty", "samplers"]` | `List (List String)` |
+| 入力を切り詰めたか | `["__verbose", "truncated"]` | `[]` | `List Bool` |
+| キャッシュから使い回したトークンの数 | `["usage", "prompt_tokens_details", "cached_tokens"]` | `[]` | `List ℕ` |
+
+- 「すべてのリクエストで同じ」は、Lean の側で、並びのすべてが宣言の値と等しいかを見る。
+- 失敗したレスポンスは、並びに入らない。失敗の数は、`llm_exchange_check` の `failedCount`。
+
+## chat_template_check
+
+成功したやりとりごとに、リクエストの `messages` に、宣言した chat template を当てたものを、レスポンスにある、モデルの入力のプロンプトと比べる。
+
+| 引数 | 中身 |
+|---|---|
+| `template` | 宣言した chat template（Jinja の文字） |
+| `arguments` | 宣言した、template の引数（例: `{"enable_thinking": false}`）。無ければ `{}` |
+| `prompt_keys` | レスポンスの本文の中で、モデルの入力のプロンプトがある場所（llama.cpp なら `["__verbose", "prompt"]`） |
+
+| 返す値 | 中身 |
+|---|---|
+| `responseCount` | 成功したレスポンスの数 |
+| `mismatchedPromptCount` | 当てたものが、モデルの入力のプロンプトと一致しない数 |
+
+- template は、jinja2 で当てる（`trim_blocks` と `lstrip_blocks` を有効にした、書き換えのできない環境。Hugging Face の transformers と同じ設定）。
+- template に渡すのは、`messages`、`add_generation_prompt`（真）、`arguments` だけ。日付を返す関数（`strftime_now`）などは、渡さない。
+  - template が、渡していないものを呼ぶと、当てられないので、一致しない数に入る。プロンプトと template のほかのもの（日付など）がモデルの入力に入っていれば、ここで分かる。
+- 手元の試しで保存した、llama.cpp のサーバー（b12977）と Qwen3-0.6B の応答 1 件では、jinja2 で当てたものと、サーバーの最終のプロンプトが一致した。
+
 ## submission_check
 
 `args`: `responses`、`submissions`（実験が書いた提出のフォルダ）、`inputs`、`input_name`。
@@ -56,6 +97,10 @@
 - 正解の行の照合は、行がそのまま入っているときだけ（20 文字以上で、正解にだけある行）。言い換え、一部だけ、形式を変えたものは、見つけられない。
 - 提出の照合は、提出の各行が、レスポンスか入力のどこかにあるかだけ。どの行を選んだか、並べ方は、見ない。
 - 接続の記録は、IPv4 と IPv6 だけ（[../observation/os_trace.md](../observation/os_trace.md)）。
+- `llm_response_values` が読むのは、サーバーが応答に書いた値。サーバーが、書いた値のとおりに動いたかは、見ない。
+- `llm_response_values` は、欄が無いレスポンスが 1 つでもあると、値が取れない（その変数を使う claim が、未検証になる）。
+- `chat_template_check` が template に渡すのは、`messages` と `arguments` だけ。道具の定義（`tools`）を使うリクエストは、扱わない。
+- サーバーは、template を自前の実装で当てる。jinja2 と結果が違う template では、宣言どおりでも、一致しない数に入る。
 
 ## テスト
 
@@ -63,3 +108,9 @@
 
 - `test_llm_exchanges_are_matched_with_the_written_files`: やりとりと、書いたファイルの照合。
 - `test_operations_and_submissions_are_counted`: 接続の一覧と、提出の数。
+
+`tests/test_inference_server.py`。
+
+- `test_values_of_the_successful_responses_are_listed_in_order`: レスポンスの欄の値の並び。
+- `test_lines_of_a_stored_text_are_counted_by_pattern`: ログの行の数。
+- `test_the_served_prompt_is_compared_with_the_declared_template`、`test_a_template_that_uses_something_not_given_does_not_match`: chat template の照合。

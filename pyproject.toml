@@ -4,7 +4,8 @@ version = "0.1.0"
 description = "形式化ファーストの研究の、検証機構（スキーマ、各検証器、観測機構）"
 requires-python = ">=3.10"
 # py-spy は、OS の観測で、相手のメモリから、Python の呼び出しの並びを読むために使う。pyarrow は、表のデータ（parquet）を用意するために使う
-dependencies = ["py-spy", "pyarrow"]
+# jinja2 は、宣言した chat template を、リクエストの messages に当てるために使う
+dependencies = ["py-spy", "pyarrow", "jinja2"]
 
 [build-system]
 requires = ["hatchling"]

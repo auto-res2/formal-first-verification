@@ -27,6 +27,7 @@
 | `declaration_checksum` | `at_experiment_run_commit` | 宣言の部分（`result` と `verified` を除いたもの）の SHA-256。`true` なら、実験の run が起動された commit（run の `head_sha`）の `claims.json`。`false` なら、検証する `claims.json` | GitHub の commit のファイルか、手元のファイル |
 | `experiment_output` | `key` | `outputs/results/metrics.json` の、キーの値。小数は、書かれた桁のままの有理数 | artifact |
 | `artifact_json` | `path`、`keys` | artifact の JSON の、キーをたどった先の値 | artifact |
+| `artifact_line_count` | `path`、`pattern` | artifact の文字のファイルの、正規表現 `pattern` に合う行の数。推論サーバーのログ（`inference_server.log`）から、処理したリクエストの数を数えるのに使う | artifact |
 | `prepared_dataset` | `name` | その名前のデータセットの、用意の記録（ちょうど 1 つ） | `prepared.json` |
 | `file_array_checksums` | `path`、`keys` | npz の、配列ごとの値の SHA-256（`keys` の順） | artifact の npz |
 | `output_json_values` | `folder`、`key` | 出力のフォルダの下の JSON の、キーの値を、ファイルの名前の順に並べたもの。小数は有理数 | artifact の `outputs/` |

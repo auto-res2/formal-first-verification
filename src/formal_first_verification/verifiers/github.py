@@ -7,10 +7,13 @@ import functools
 import hashlib
 import io
 import json
+import re
 import subprocess
 import zipfile
 from fractions import Fraction
 from pathlib import Path
+
+import jinja2.sandbox
 
 from .. import npz
 from ..observation import agent_log_hook
@@ -125,6 +128,11 @@ def artifact_json(repository: str, mode: str, variable: str, path: str, keys: li
     return _at(json.loads(_read(repository, mode, path)), keys)
 
 
+def artifact_line_count(repository: str, mode: str, variable: str, path: str, pattern: str) -> int:
+    """artifact にある文字のファイルの、正規表現に合う行の数。"""
+    return sum(bool(re.search(pattern, line)) for line in _read(repository, mode, path).decode(errors="replace").splitlines())
+
+
 def prepared_dataset(repository: str, mode: str, variable: str, name: str) -> dict:
     """ダウンロードの記録のうち、その名前のデータセットのもの。"""
     matches = [entry for entry in json.loads(_read(repository, mode, PREPARED_PATH)) if entry["name"] == name]
@@ -195,6 +203,38 @@ def output_json_values(repository: str, mode: str, variable: str, folder: str, k
     return [json.loads(text, parse_float=Fraction)[key] for _, text in sorted(_output_files(repository, mode, folder).items())]
 
 
+def _exchanges(repository: str, mode: str) -> list[dict]:
+    """中継が記録した、LLM の API とのやりとり。記録の順。"""
+    return [json.loads(line) for line in _read(repository, mode, LLM_EXCHANGES_PATH).decode().splitlines() if line]
+
+
+def llm_response_values(repository: str, mode: str, variable: str, keys: list, fields: list) -> list:
+    """中継が記録した、成功したレスポンスごとの、キーをたどった先の値。記録の順。
+
+    fields が空でなければ、その値（欄の集まり）から、fields の欄だけを、その順に、JSON の文字で並べたものにする。
+    キーや欄が無いレスポンスがあれば、値は取れない。"""
+    values = [_at(exchange["response"], keys) for exchange in _exchanges(repository, mode) if exchange["status"] == 200]
+    return [[json.dumps(value[field], ensure_ascii=False) for field in fields] for value in values] if fields else values
+
+
+def chat_template_check(repository: str, mode: str, variable: str, template: str, arguments: dict, prompt_keys: list) -> dict:
+    """成功したやりとりごとに、リクエストの messages に、宣言した chat template を当てたものを、
+    レスポンスにある、モデルの入力のプロンプト（prompt_keys をたどった先）と比べた結果。
+
+    template に渡すのは、messages、add_generation_prompt（真）、arguments（宣言した、template の引数）だけ。日付などは渡さない。
+    当てられなかったもの（template が、渡していないものを呼んだ）は、一致しない数に入る。"""
+    compiled = jinja2.sandbox.ImmutableSandboxedEnvironment(trim_blocks=True, lstrip_blocks=True).from_string(template)
+    succeeded = [exchange for exchange in _exchanges(repository, mode) if exchange["status"] == 200]
+    mismatched = 0
+    for exchange in succeeded:
+        try:
+            rendered = compiled.render(messages=exchange["request"]["messages"], add_generation_prompt=True, **arguments)
+        except jinja2.TemplateError:
+            rendered = None
+        mismatched += rendered != _at(exchange["response"], prompt_keys)
+    return {"responseCount": len(succeeded), "mismatchedPromptCount": mismatched}
+
+
 def _content(response) -> str:
     """OpenAI 互換の API のレスポンスの、最初の選択肢の文。無ければ空。"""
     try:
@@ -210,7 +250,7 @@ def llm_exchange_check(repository: str, mode: str, variable: str, prompts: str, 
     prompts と responses は、実験が書いたプロンプトとレスポンスのフォルダ（ファイルの名前は、行の名前）。inputs は、用意した入力のフォルダ
     （<行の名前>/<input_name>）。リクエストの本文は、messages が、利用者の発言 1 つ（プロンプト）である形を見る。
     answerLineCount は、リクエストのプロンプトの行のうち、正解だけにある行（データを用意したときの記録）の数。"""
-    exchanges = [json.loads(line) for line in _read(repository, mode, LLM_EXCHANGES_PATH).decode().splitlines() if line]
+    exchanges = _exchanges(repository, mode)
     written_prompts = {name: text.decode() for name, text in _output_files(repository, mode, prompts).items()}
     written_responses = {name: text.decode() for name, text in _output_files(repository, mode, responses).items()}
     given = {name: text.decode() for name, text in _artifact_files(repository, mode, f"outputs/{inputs.rstrip('/')}/", input_name).items()}
@@ -316,7 +356,7 @@ def user_arxiv_ids(repository: str, mode: str, variable: str) -> list[str]:
 
 
 QUERIES = {"GitHub": {f.__name__: f for f in (
-    artifact_digest, downloaded_artifact_digest, declaration_checksum, experiment_output, artifact_json, prepared_dataset, file_array_checksums,
-    observed_writers, observed_operations, observed_connections, observed_problem_correspondence, output_json_values, llm_exchange_check,
-    submission_check, experiment_run_count,
+    artifact_digest, downloaded_artifact_digest, declaration_checksum, experiment_output, artifact_json, artifact_line_count, prepared_dataset,
+    file_array_checksums, observed_writers, observed_operations, observed_connections, observed_problem_correspondence, output_json_values,
+    llm_exchange_check, llm_response_values, chat_template_check, submission_check, experiment_run_count,
     agent_log_check, user_arxiv_ids)}}

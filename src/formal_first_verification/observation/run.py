@@ -29,6 +29,10 @@ RUN_OUTPUT = Path("run-output")
 SCHEMA = FORMAL / "claims.json"
 EXECUTION = Path("execution")
 THREAD_COUNT_VARIABLES = ["OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"]
+# 推論サーバーの出力のすべて。大きいので、artifact には入れない（宣言した形に合う行だけを、run-output/ に残す）
+INFERENCE_SERVER_FULL_LOG = Path("inference_server.full.log")
+# 推論サーバーが応答するまで待つ時間（秒）。モデルの読み込みに、数分かかることがある
+INFERENCE_SERVER_START_TIMEOUT = 1800
 # npy の型の表記と、記録の処理が書く型の名前（numpy の dtype の名前）
 NUMPY_TYPE_NAMES = {"|u1": "uint8", "|i1": "int8", "<i4": "int32", "<i8": "int64", "<f4": "float32", "<f8": "float64"}
 
@@ -179,11 +183,27 @@ def _gpu_process_ids() -> set[int]:
     return {int(line) for line in listed.split() if line.isdigit()}
 
 
-def _run_and_monitor(command: list[str], environment: dict, watched: list[Path], watched_reads: list[Path], code_paths: list[str]) -> dict:
+def _new_peak() -> dict:
+    return {"peakMemoryMebibytes": 0, "peakThreadCount": 0, "peakProcessCount": 0, "peakGpuProcessCount": 0}
+
+
+def _sample(peak: dict, root: int, gpu_process_ids: set[int]) -> None:
+    """そのプロセスの木の、今のメモリ使用量、スレッドの数、プロセスの数、GPU を使うプロセスの数で、最大を更新する。"""
+    tree = _process_tree(root)
+    statuses = [status for status in map(_status, tree) if "Threads" in status]
+    memory = max((int(status.get("VmRSS", "0 kB").split()[0]) for status in statuses), default=0)
+    peak["peakMemoryMebibytes"] = max(peak["peakMemoryMebibytes"], math.ceil(memory / 1024))
+    peak["peakThreadCount"] = max(peak["peakThreadCount"], sum(int(status["Threads"]) for status in statuses))
+    peak["peakProcessCount"] = max(peak["peakProcessCount"], len(statuses))
+    peak["peakGpuProcessCount"] = max(peak["peakGpuProcessCount"], len(gpu_process_ids & set(tree)))
+
+
+def _run_and_monitor(command: list[str], environment: dict, watched: list[Path], watched_reads: list[Path], code_paths: list[str],
+                     server_process_id: int | None) -> tuple[dict, dict]:
     """実験のプロセスを、見張り役（OS の観測）の下で起動し、終わるまで、プロセスの数、スレッドの数、メモリ使用量、GPU を使うプロセスの数を測る。
 
     watched のファイル（フォルダ）への書き込みと、watched_reads のファイル（フォルダ）を読むために開くこと、外への接続は、
-    見張り役が、observed_operations.json に記録する。"""
+    見張り役が、observed_operations.json に記録する。推論サーバーのプロセスがあれば、同じ間隔で、別に測る。"""
     writes, process_id_file, environment_file = (RUN_OUTPUT / name for name in ("observed_operations.json", "process_id", "environment.tmp.json"))
     environment_file.write_text(json.dumps(environment))
     observer = subprocess.Popen([sys.executable, "-m", "formal_first_verification.observation.os_trace", "--output", str(writes),
@@ -196,27 +216,101 @@ def _run_and_monitor(command: list[str], environment: dict, watched: list[Path],
             sys.exit("見張り役（OS の観測）が、起動できなかった")
         time.sleep(0.001)
     experiment = int(process_id_file.read_text())
-    peak = {"peakMemoryMebibytes": 0, "peakThreadCount": 0, "peakProcessCount": 0, "peakGpuProcessCount": 0}
+    peak, server_peak = _new_peak(), _new_peak()
     while observer.poll() is None:
-        statuses = [status for status in map(_status, _process_tree(experiment)) if "Threads" in status]
-        memory = max((int(status.get("VmRSS", "0 kB").split()[0]) for status in statuses), default=0)
-        peak["peakMemoryMebibytes"] = max(peak["peakMemoryMebibytes"], math.ceil(memory / 1024))
-        peak["peakThreadCount"] = max(peak["peakThreadCount"], sum(int(status["Threads"]) for status in statuses))
-        peak["peakProcessCount"] = max(peak["peakProcessCount"], len(statuses))
-        peak["peakGpuProcessCount"] = max(peak["peakGpuProcessCount"], len(_gpu_process_ids() & set(_process_tree(experiment))))
+        gpu_process_ids = _gpu_process_ids()
+        _sample(peak, experiment, gpu_process_ids)
+        if server_process_id is not None:
+            _sample(server_peak, server_process_id, gpu_process_ids)
         time.sleep(0.01)
     process_id_file.unlink()
     environment_file.unlink()
     if observer.returncode != 0:
         sys.exit(f"実験のコマンドが失敗した: {command}")
     # 終了時に OS が報告する、実験のプロセスの最大のメモリ使用量（KiB）。見張り役が、受け取って記録している
-    return {"final": {"maxMemoryMebibytes": math.ceil(json.loads(writes.read_text())["maxMemoryKibibytes"] / 1024)}, "sampled": peak}
+    return {"final": {"maxMemoryMebibytes": math.ceil(json.loads(writes.read_text())["maxMemoryKibibytes"] / 1024)}, "sampled": peak}, server_peak
+
+
+def _parallelism_variables(parallelism: dict) -> dict[str, str]:
+    """並列数を渡す環境変数。スレッドの数を決めるものと、使える GPU の指定。"""
+    return {name: str(parallelism["threadCount"]) for name in THREAD_COUNT_VARIABLES} | {
+        "CUDA_VISIBLE_DEVICES": ",".join(str(n) for n in range(parallelism["gpuCount"]))}
+
+
+def _download(location: str, path: Path) -> str:
+    """URL かパスから、ファイルを取得する。取得したものの SHA-256 を返す。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256()
+    with (urllib.request.urlopen(location) if "://" in location else open(location, "rb")) as source, path.open("wb") as target:
+        while block := source.read(1 << 20):
+            digest.update(block)
+            target.write(block)
+    return digest.hexdigest()
+
+
+def _checksum(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as file:
+        while block := file.read(1 << 20):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _at(value, keys: list):
+    for key in keys:
+        value = value[key]
+    return value
+
+
+def _start_inference_server(server: dict) -> tuple[subprocess.Popen, dict]:
+    """推論サーバーを、実験のプロセスの外で用意して起動する。応答するまで待ち、サーバーへの問い合わせの結果を、そのまま記録する。
+
+    配布物（archive）とモデルのファイル（model）は、ここで取得し、チェックサムを記録する。
+    loadedModel は、サーバーが、読み込んだと答えたパス（問い合わせの結果の、loaded_model_keys をたどった先）のファイルと、そのチェックサム。"""
+    archive, model = server["archive"], server["model"]
+    record = {"archive": {"location": archive["location"], "checksum": _download(archive["location"], Path(archive["path"]))},
+              "model": {"location": model["location"], "path": model["path"], "checksum": _download(model["location"], Path(model["path"]))}}
+    shutil.unpack_archive(archive["path"], archive["extract_to"], filter="data")
+    variables = _parallelism_variables(server["parallelism"])
+    with INFERENCE_SERVER_FULL_LOG.open("wb") as log:
+        started = subprocess.Popen(server["command"], env=os.environ | variables, stdout=log, stderr=subprocess.STDOUT)
+    deadline = time.monotonic() + INFERENCE_SERVER_START_TIMEOUT
+    while True:
+        if started.poll() is not None:
+            sys.exit("推論サーバーが、起動できなかった")
+        try:
+            urllib.request.urlopen(server["ready_url"], timeout=1)
+            break
+        except OSError:  # まだ応答しない（接続できない、または、読み込み中の 503）
+            if time.monotonic() > deadline:
+                started.kill()
+                sys.exit("推論サーバーが、時間内に応答しなかった")
+            time.sleep(0.1)
+    record["queries"] = {name: json.loads(urllib.request.urlopen(url, timeout=60).read()) for name, url in server["queries"].items()}
+    loaded = Path(_at(record["queries"], server["loaded_model_keys"]))
+    record["loadedModel"] = {"path": str(loaded), "checksum": _checksum(loaded)}
+    return started, record | {"command": server["command"], "environmentVariables": sorted(map(list, variables.items()))}
+
+
+def _stop_inference_server(started: subprocess.Popen, server: dict, record: dict, sampled: dict) -> None:
+    """推論サーバーを止め、記録（inference_server.json）と、ログのうち宣言した形に合う行（inference_server.log）を書く。"""
+    # 止める前に、OS が持っている、サーバーのプロセスの最大のメモリ使用量（KiB）を読む
+    final = math.ceil(int(_status(started.pid).get("VmHWM", "0 kB").split()[0]) / 1024)
+    started.terminate()
+    started.wait()
+    pattern = re.compile(server["log_pattern"])
+    with INFERENCE_SERVER_FULL_LOG.open(encoding="utf-8", errors="replace") as full, \
+            (RUN_OUTPUT / "inference_server.log").open("w", encoding="utf-8") as kept:
+        kept.writelines(line for line in full if pattern.search(line))
+    INFERENCE_SERVER_FULL_LOG.unlink()
+    _write("inference_server.json", record | {"usage": {"configured": server["parallelism"], "sampled": sampled,
+                                                         "final": {"maxMemoryMebibytes": final}}})
 
 
 def _start_llm_proxy(proxy: dict) -> subprocess.Popen:
     """LLM の API との通信の中継を、実験のプロセスの外で起動する。鍵は、中継のプロセスだけが持つ。"""
     started = subprocess.Popen([sys.executable, "-m", "formal_first_verification.observation.llm_proxy", "--upstream", proxy["upstream"],
-                                "--key-variable", proxy["key_variable"], "--port", str(proxy["port"]),
+                                *(["--key-variable", proxy["key_variable"]] if "key_variable" in proxy else []), "--port", str(proxy["port"]),
                                 "--output", str(RUN_OUTPUT / "llm_exchanges.jsonl")])
     for _ in range(500):
         try:
@@ -237,25 +331,32 @@ def execute(mode: str) -> None:
 
     # 並列数は、スレッドの数を決める環境変数と、使える GPU の指定で渡す
     parallelism = config["parallelism"]
-    variables = {name: str(parallelism["threadCount"]) for name in THREAD_COUNT_VARIABLES}
-    variables["CUDA_VISIBLE_DEVICES"] = ",".join(str(n) for n in range(parallelism["gpuCount"]))
+    variables = _parallelism_variables(parallelism)
     environment = os.environ | variables
+    server = config.get("inference_server")
+    if server:
+        server_process, server_record = _start_inference_server(server)
     proxy = config.get("llm_proxy")
     if proxy:
         started = _start_llm_proxy(proxy)
         # 実験のプロセスには、鍵を渡さない。中継の場所だけを渡す
-        environment.pop(proxy["key_variable"], None)
+        environment.pop(proxy.get("key_variable"), None)
         variables[proxy["base_url_variable"]] = f"http://127.0.0.1:{proxy['port']}/v1"
         environment |= variables
     code_paths = [str(Path(path).resolve()) for path in config["code_paths"]]
     # 実験の出力とデータへの書き込み、読むために開くファイル、外への接続は、OS の観測で見る
     watched = [Path(path).resolve() for path in config["outputs"] + config.get("watch_writes", [])]
     try:
-        usage = _run_and_monitor(config["command"], environment, watched, [Path(path).resolve() for path in config.get("watch_reads", [])],
-                                 code_paths)
+        usage, server_sampled = _run_and_monitor(config["command"], environment, watched,
+                                                 [Path(path).resolve() for path in config.get("watch_reads", [])], code_paths,
+                                                 server_process.pid if server else None)
+        if server:
+            _stop_inference_server(server_process, server, server_record, server_sampled)
     finally:
         if proxy:
             started.terminate()
+        if server:
+            server_process.kill()  # 実験が失敗して、止めていないときに、残さない
     _write("usage.json", usage | {"configured": parallelism})
     _write("environment.json", _environment())
 
