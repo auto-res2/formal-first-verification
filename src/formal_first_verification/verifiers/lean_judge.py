@@ -113,8 +113,22 @@ def read_axioms(lean_output: str) -> dict[str, list[str] | None]:
     return axioms
 
 
-def judge(record: dict, axioms: dict, errors: dict[str, str]) -> dict[str, dict]:
-    """claim ごとの結果。真か偽かは、通った定理で決まる。公理に置いた claim は、公理の種類を返す。"""
+def read_errors(lean_output: str, lean_file: str) -> dict[str, str]:
+    """定理ごとの、Lean のエラーの文。lean_file は、Lean に渡したファイルの中身（エラーの行から、定理の名前を引く）。"""
+    lines = lean_file.split("\n")
+    errors: dict[str, str] = {}
+    for number, message in re.findall(r"^[^\n:]+:(\d+):\d+: error: (.*?)(?=^[^\n:]+:\d+:\d+: |^'[\w.]+' (?:depends on axioms|does not depend on any axioms)|\Z)",
+                                      lean_output, re.M | re.S):
+        theorem = re.match(r"theorem ([\w.]+)", lines[int(number) - 1])
+        if theorem:
+            errors.setdefault(theorem.group(1), " ".join(message.split())[:300])
+    return errors
+
+
+def judge(record: dict, axioms: dict, errors: dict[str, str], lean_errors: dict[str, str]) -> dict[str, dict]:
+    """claim ごとの結果。真か偽かは、通った定理で決まる。公理に置いた claim は、公理の種類を返す。
+
+    errors は、取れなかった値の理由。lean_errors は、通らなかった定理の、Lean のエラーの文。"""
     declared = {f"{claim['id']}_axiom" for claim in record["claims"] if claim["kind"] == "axiom"}
     allowed = set(record["axioms"]) | declared
     results = {}
@@ -122,6 +136,13 @@ def judge(record: dict, axioms: dict, errors: dict[str, str]) -> dict[str, dict]
     def passed(name: str) -> list[str] | None:
         used = axioms.get(name)
         return used if used is not None and "sorryAx" not in used and all(a in allowed for a in used) else None
+
+    def why(name: str) -> str:
+        used = axioms.get(name)
+        if used is None:
+            return "Lean の出力に、この定理が無い"
+        undeclared = [a for a in used if a not in allowed and a != "sorryAx"]
+        return "宣言されていない公理に頼る（" + "、".join(undeclared) + "）" if undeclared else lean_errors.get(name, "Lean のエラーの文が無い")
 
     for claim in record["claims"]:
         name = claim["id"]
@@ -158,7 +179,8 @@ def judge(record: dict, axioms: dict, errors: dict[str, str]) -> dict[str, dict]
         if result["status"] != "inconclusive" or "reason" in result:
             continue
         failed = [i for i in claim.get("premises", []) if not results[i].get("axiom") and results[i].get("verdict") != "真"]
-        result["reason"] = ("成り立たなかった前提: " + "、".join(failed)) if failed else "真の定理も偽の定理も通らなかった"
+        result["reason"] = ("成り立たなかった前提: " + "、".join(failed)) if failed else (
+            f"真の定理も偽の定理も通らなかった。真の定理: {why(claim['id'] + '_holds')}。偽の定理: {why(claim['id'] + '_fails')}")
     return results
 
 

@@ -45,10 +45,12 @@ def verify(mode: str) -> None:
 
     available = set(values)
     path = lean / "Candidates.lean"
-    path.write_text("\n".join(lean_judge.HEADER + lean_judge.candidates(record, available)) + "\n", encoding="utf-8")
-    output = subprocess.run(["lake", "env", "lean", path.name], cwd=lean, capture_output=True, text=True).stdout
+    candidates = "\n".join(lean_judge.HEADER + lean_judge.candidates(record, available)) + "\n"
+    path.write_text(candidates, encoding="utf-8")
+    # Lean は、エラーが 100 個（maxErrors の既定）で止まる。claim ごとに、通らない側の定理がエラーになるので、上限を上げる
+    output = subprocess.run(["lake", "env", "lean", "-DmaxErrors=100000", path.name], cwd=lean, capture_output=True, text=True).stdout
     path.unlink()
-    results = lean_judge.judge(record, lean_judge.read_axioms(output), errors)
+    results = lean_judge.judge(record, lean_judge.read_axioms(output), errors, lean_judge.read_errors(output, candidates))
     for claim in record["claims"]:
         claim["result"] = results[claim["id"]]
     lean_judge.write_theorems(record, results, available)
