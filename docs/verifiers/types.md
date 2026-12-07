@@ -11,7 +11,7 @@
   - `Specifications.lean` に `#print_behavior` を付けて Lean に通し、文字の字面を出させる（`verifiers/specification.py` の `behaviors`）。
   - 字面でない書き方（`"src/" ++ "x.py"` など）は、読まない。値が取れず、その値を使う claim は、未検証になる。
 - 宣言の `specifications[].inputs`: 仕様の入力に当たる引数の名前を、順に並べたもの。設定値の引数は、入れない。
-- 実験コードは、宣言の commit（`L01.value`）のものを、GitHub から読む。ファイルが無いときも、値が取れない。
+- 実験コードは、宣言の commit（`L01.value`）のものを、GitHub から読む。ファイルが無いときも、値が取れない（ファイルと関数があるかは、コードの場所の検査が見る。[code_location.md](code_location.md)）。
 
 ## 仕組み
 

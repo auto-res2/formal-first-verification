@@ -2,9 +2,9 @@
 import re
 
 from ..schema.claims import LEAN, _given, lean_literal
-from . import behavior, configuration, github, literature, llm_judge, specification, types, value_range
+from . import behavior, code_location, configuration, github, literature, llm_judge, specification, types, value_range
 
-QUERIES = (github.QUERIES | specification.QUERIES | types.QUERIES | value_range.QUERIES | configuration.QUERIES
+QUERIES = (github.QUERIES | specification.QUERIES | code_location.QUERIES | types.QUERIES | value_range.QUERIES | configuration.QUERIES
            | behavior.QUERIES | llm_judge.QUERIES | literature.QUERIES)
 STANDARD_AXIOMS = ["propext", "Classical.choice", "Quot.sound"]
 # proved% は、証明が通った定理だけを参照する。通らなかった定理は Lean が sorry で埋めて残すので、名前があるだけでは使えない

@@ -55,6 +55,7 @@ workflow は、テンプレート（実験リポジトリの `.github/workflows/
 | [verifiers/github.md](verifiers/github.md) | GitHub の検証器。値を取る run と artifact の選び方、digest の確かめ、値を取り出す問い合わせ | `verifiers/github.py` |
 | [verifiers/lean_judge.md](verifiers/lean_judge.md) | Lean の検証器（claim ごとの判定、公理の扱い） | `verifiers/lean_judge.py`、`__main__.py` の `verify` |
 | [verifiers/specification.md](verifiers/specification.md) | 仕様 S の検査 | `verifiers/specification.py`、`schema/specification_check.lean` |
+| [verifiers/code_location.md](verifiers/code_location.md) | コードの場所の検査（振る舞いが指すファイルと関数が、宣言の commit にあるか） | `verifiers/code_location.py` |
 | [verifiers/types.md](verifiers/types.md) | 型の検証（入出力） | `verifiers/types.py` |
 | [verifiers/value_range.md](verifiers/value_range.md) | 値の範囲の検証（入出力） | `verifiers/value_range.py` |
 | [verifiers/configuration.md](verifiers/configuration.md) | 構成の検証（実行前） | `verifiers/configuration.py`、`verifiers/code_reading.py` |
@@ -76,6 +77,7 @@ workflow は、テンプレート（実験リポジトリの `.github/workflows/
 | `GitHub` | `observed_connections`、`llm_exchange_check`、`llm_response_values`、`chat_template_check`、`submission_check` | [verifiers/communication.md](verifiers/communication.md) |
 | `GitHub` | `agent_log_check`、`user_arxiv_ids` | [verifiers/agent_log.md](verifiers/agent_log.md) |
 | `仕様 S の検査` | `specification_check` | [verifiers/specification.md](verifiers/specification.md) |
+| `コードの場所の検査` | `code_location_check` | [verifiers/code_location.md](verifiers/code_location.md) |
 | `型の検証` | `type_check` | [verifiers/types.md](verifiers/types.md) |
 | `値の範囲の検証` | `range_check` | [verifiers/value_range.md](verifiers/value_range.md) |
 | `構成の検証` | `configuration_check` | [verifiers/configuration.md](verifiers/configuration.md) |
