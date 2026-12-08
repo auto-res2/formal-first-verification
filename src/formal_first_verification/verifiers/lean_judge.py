@@ -1,5 +1,6 @@
 """Lean の検証器。検証される値を検証器から取り、Lean の値と定理のファイルを書き、Lean の出力から判定を読む。"""
 import re
+import time
 
 from ..schema.claims import LEAN, _given, lean_literal
 from . import behavior, cited, code_location, configuration, github, literature, llm_judge, paper, specification, types, value_range
@@ -31,10 +32,13 @@ def query_values(record: dict, repository: str, mode: str, names: set[str]) -> t
     for name, variable in record["variables"].items():
         if name not in names:
             continue
+        started = time.monotonic()
         try:
             values[name] = _query(repository, mode, name, variable)
         except Exception as error:  # 取れなかった値を使う claim だけを、未検証にする
             errors[name] = str(error)
+        if time.monotonic() - started >= 5:  # 時間のかかった問い合わせを、run のログに残す
+            print(f"{name}: 問い合わせに {time.monotonic() - started:.0f} 秒", flush=True)
     return values, errors
 
 
