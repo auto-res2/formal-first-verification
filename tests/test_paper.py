@@ -100,10 +100,13 @@ def test_definitions_hold_the_text_and_the_link_for_each_used_name():
     assert paper.used_names(SOURCE)[:2] == ["value:meanError", "claim:C01"]
     bodies = dict(paper.DEFINED.findall(defined))
     assert set(bodies) == set(paper.used_names(SOURCE))
-    assert bodies["value:meanError"] == f"\\href{{{ADDRESS}\\#L{line_of(text, '    \"meanError\": {')}}}{{0.9270}}"
-    # TeX の特別な字は、逃がす。並びは、1 つずつにリンクが付く
+    assert bodies["value:meanError"] == f"\\mbox{{\\href{{{ADDRESS}\\#L{line_of(text, '    \"meanError\": {')}}}{{0.9270}}}}"
+    # TeX の特別な字は、逃がす。空白と > の後ろで分けたものごとに、リンクが付く
     shown, links = paper._parts(bodies["value:check.addedLines.T"])
-    assert shown == "\\textless a id=\"r0\"/\\textgreater \\newline 50\\% of x\\_1" and len(links.split()) == 2
+    assert shown == "\\textless{}a id=\"r0\"/\\textgreater{}\\newline 50\\% of x\\_1" and len(links.split()) == 5
+    linked = paper._linked("a><b c", "T")
+    assert linked == "\\mbox{\\href{T}{a\\textgreater{}}}\\allowbreak \\mbox{\\href{T}{\\textless{}b}} \\mbox{\\href{T}{c}}"
+    assert paper._parts(linked) == ("a\\textgreater{}\\textless{}b c", "T T T")
     assert paper.filled(SOURCE, defined).count("\\schema{") == 0 and "判定は、値が取れない、である" in paper.filled(SOURCE, defined)
 
 

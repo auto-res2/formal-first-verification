@@ -27,11 +27,11 @@ VERIFICATION_WORKFLOW, VERIFICATION_ARTIFACT = "verify_claims.yml", "verified-va
 MACRO = "schema"
 USE = re.compile(r"\\schema\{([^{}]+)\}")
 DEFINED = re.compile(r"^\\expandafter\\def\\csname schema@(.+?)\\endcsname\{(.*)\}$", re.M)
-LINK = re.compile(r"\\href\{([^{}]*)\}\{((?:\\.|[^{}\\])*)\}")
+LINK = re.compile(r"(?:\\allowbreak )?\\mbox\{\\href\{([^{}]*)\}\{((?:\\.|\{\}|[^{}\\])*)\}\}")
 WORDS = {"true": "真", "false": "偽", "axiom": "公理", "unverifiable": "検証不能", "unverified": "値が取れない", "inconclusive": "決められない"}
 NOT_TRUE = ("false", "unverifiable", "unverified", "inconclusive")
-ESCAPES = {"\\": "\\textbackslash ", "{": "\\{", "}": "\\}", "$": "\\$", "&": "\\&", "#": "\\#", "_": "\\_", "%": "\\%",
-           "^": "\\textasciicircum ", "~": "\\textasciitilde ", "<": "\\textless ", ">": "\\textgreater ", "|": "\\textbar "}
+ESCAPES = {"\\": "\\textbackslash{}", "{": "\\{", "}": "\\}", "$": "\\$", "&": "\\&", "#": "\\#", "_": "\\_", "%": "\\%",
+           "^": "\\textasciicircum{}", "~": "\\textasciitilde{}", "<": "\\textless{}", ">": "\\textgreater{}", "|": "\\textbar{}"}
 # 本文として数えない所。著者の欄と、文献の一覧
 EXCLUDED_COMMANDS, EXCLUDED_ENVIRONMENT = ("author", "affiliate", "jaddress"), "thebibliography"
 # 引数が、本文の文字でない命令（ファイルや環境の名前、参照の名前、長さ）
@@ -130,9 +130,20 @@ def embedding(schema_text: str, name: str) -> tuple[list[tuple[str, int]], str]:
     raise ValueError(f"埋め込みの名前を、読めない: {name}")
 
 
+def _linked(text: str, target: str) -> str:
+    """書く文字を、空白と > の後ろで分けて、分けたものごとに、折り返さない箱に入れたリンクにする。
+
+    リンクが行やページをまたぐと、図や表の前後で、dvipdfmx がリンクを作れない。"""
+    pieces = re.findall(r" +|[^ >]*>|[^ >]+", text)
+    return "".join(piece if piece.isspace() else
+                   ("\\allowbreak " if index and not pieces[index - 1].isspace() else "")
+                   + f"\\mbox{{\\href{{{target}}}{{{''.join(ESCAPES.get(letter, letter) for letter in piece)}}}}}"
+                   for index, piece in enumerate(pieces))
+
+
 def _body(schema_text: str, name: str, address: str) -> str:
     parts, separator = embedding(schema_text, name)
-    return separator.join(f"\\href{{{address}\\#L{line}}}{{{''.join(ESCAPES.get(letter, letter) for letter in text)}}}" for text, line in parts)
+    return separator.join(_linked(text, f"{address}\\#L{line}") for text, line in parts)
 
 
 def _without_comments(source: str) -> str:

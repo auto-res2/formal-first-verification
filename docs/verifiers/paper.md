@@ -30,6 +30,7 @@
 - 環境変数 `GITHUB_REPOSITORY` と `GITHUB_SHA` から、リンクの先（`https://github.com/<リポジトリ>/blob/<commit>/formal/claims.json#L<行>`）を作る。
 - 名前を読めない埋め込み、スキーマに無い埋め込みが 1 つでもあれば、止まる。
 - 書き出すファイルは、1 行目が `\schema` の定義、2 行目からが、埋め込みごとの定義（`\expandafter\def\csname schema@<名前>\endcsname{…}`）。論文は、これを `\input` で読む。リンクには、`hyperref` が要る。
+- 書く文字は、空白と `>` の後ろで分けて、分けたものごとに、折り返さない箱（`\mbox`）に入れたリンクにする。リンクが行やページをまたぐと、図や表の前後で、dvipdfmx がリンクを作れない。
 
 ## paper_check
 
