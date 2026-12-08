@@ -10,6 +10,7 @@ import ast
 import json
 import re
 
+from ..schema import claims
 from ..schema.claims import SCHEMA
 from . import github, specification
 
@@ -267,7 +268,7 @@ def declared_code(repository: str, specification_name: str) -> tuple[dict, str]:
     behavior = specification.behaviors()[specification_name]
     if "error" in behavior:
         raise ValueError(f"Lean で、仕様 {specification_name} の振る舞いを読めない（{behavior['error']}）")
-    commit = re.search(r'def L01\.value : String := "([0-9a-f]{40})"', "\n".join(entry["lean"] for entry in record["declarations"])).group(1)
+    commit = claims.declared_commit(record)
     source = github._gh("api", "-H", "Accept: application/vnd.github.raw", f"repos/{repository}/contents/{behavior['file']}?ref={commit}")
     return {"path": behavior["file"], "name": behavior["function"], "inputs": declared.get("inputs")}, source
 

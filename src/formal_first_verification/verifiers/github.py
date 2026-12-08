@@ -36,10 +36,10 @@ def _gh(*args: str) -> str:
 
 
 @functools.cache
-def _runs(repository: str, mode: str) -> list[dict]:
-    """実験のワークフローの、その mode の run（失敗したものも含む）。新しい順。mode は起動時の入力で、run の名前の末尾に入っている。"""
+def _runs(repository: str, mode: str, workflow: str = EXPERIMENT_WORKFLOW) -> list[dict]:
+    """そのワークフロー（既定は、実験）の、その mode の run（失敗したものも含む）。新しい順。mode は起動時の入力で、run の名前の末尾に入っている。"""
     # ponytail: run が 100 件を超えたら、ページをめくる必要がある
-    runs = json.loads(_gh("api", f"repos/{repository}/actions/workflows/{EXPERIMENT_WORKFLOW}/runs?branch={BRANCH}&per_page=100"))
+    runs = json.loads(_gh("api", f"repos/{repository}/actions/workflows/{workflow}/runs?branch={BRANCH}&per_page=100"))
     return [run for run in runs["workflow_runs"] if run["display_title"].split()[-1] == mode]
 
 
@@ -51,19 +51,19 @@ def _evidence_run(repository: str, mode: str) -> dict:
 
 
 @functools.cache
-def _artifact_record(repository: str, run: int) -> dict:
-    """その run の artifact について、GitHub が記録しているもの（番号、digest）。"""
+def _artifact_record(repository: str, run: int, name: str = ARTIFACT) -> dict:
+    """その run の、その名前の artifact（既定は、実験の出力）について、GitHub が記録しているもの（番号、digest）。"""
     artifacts = json.loads(_gh("api", f"repos/{repository}/actions/runs/{run}/artifacts"))["artifacts"]
-    matches = [a for a in artifacts if a["name"] == ARTIFACT and not a["expired"]]
+    matches = [a for a in artifacts if a["name"] == name and not a["expired"]]
     if len(matches) != 1:
-        raise ValueError(f"run {run} に artifact {ARTIFACT!r} が {len(matches)} 個ある")
+        raise ValueError(f"run {run} に artifact {name!r} が {len(matches)} 個ある")
     return matches[0]
 
 
 @functools.cache
-def _archive(repository: str, run: int) -> bytes:
+def _archive(repository: str, run: int, name: str = ARTIFACT) -> bytes:
     """その run の artifact を、GitHub から取得したもの（zip）。"""
-    return subprocess.run(["gh", "api", f"repos/{repository}/actions/artifacts/{_artifact_record(repository, run)['id']}/zip"],
+    return subprocess.run(["gh", "api", f"repos/{repository}/actions/artifacts/{_artifact_record(repository, run, name)['id']}/zip"],
                           check=True, capture_output=True).stdout
 
 
@@ -72,11 +72,11 @@ def _digest(archive: bytes) -> str:
 
 
 @functools.cache
-def _artifact(repository: str, run: int) -> zipfile.ZipFile:
+def _artifact(repository: str, run: int, name: str = ARTIFACT) -> zipfile.ZipFile:
     """artifact がその run のもので、中身が GitHub の記録した digest と一致することを確かめて開く。"""
-    archive = _archive(repository, run)
-    if _digest(archive) != _artifact_record(repository, run)["digest"]:
-        raise ValueError(f"artifact {ARTIFACT!r} の中身が、GitHub の記録した digest と一致しない")
+    archive = _archive(repository, run, name)
+    if _digest(archive) != _artifact_record(repository, run, name)["digest"]:
+        raise ValueError(f"artifact {name!r} の中身が、GitHub の記録した digest と一致しない")
     return zipfile.ZipFile(io.BytesIO(archive))
 
 
@@ -235,6 +235,18 @@ def chat_template_check(repository: str, mode: str, variable: str, template: str
     return {"responseCount": len(succeeded), "mismatchedPromptCount": mismatched}
 
 
+def prompt_template_check(repository: str, mode: str, variable: str, prompts: str, inputs: str, input_name: str, template: str,
+                          placeholder: str) -> dict:
+    """実験が書いたプロンプトのファイルを、用意した入力に、ひな形を当てたもの（ひな形の placeholder を、その行の入力に置き換えたもの）と比べた結果。
+
+    prompts は、実験が書いたプロンプトのフォルダ（ファイルの名前は、行の名前）。inputs は、用意した入力のフォルダ（<行の名前>/<input_name>）。
+    template と placeholder は、当てたものを、そのまま返す（宣言と同じかは、Lean が比べる）。入力が無い行のプロンプトは、一致しない数に入る。"""
+    written = {name: text.decode() for name, text in _output_files(repository, mode, prompts).items()}
+    given = {name: text.decode() for name, text in _artifact_files(repository, mode, f"outputs/{inputs.rstrip('/')}/", input_name).items()}
+    return {"template": template, "placeholder": placeholder, "promptCount": len(written),
+            "mismatchedPromptCount": sum(name not in given or text != template.replace(placeholder, given[name]) for name, text in written.items())}
+
+
 def _content(response) -> str:
     """OpenAI 互換の API のレスポンスの、最初の選択肢の文。無ければ空。"""
     try:
@@ -355,8 +367,16 @@ def user_arxiv_ids(repository: str, mode: str, variable: str) -> list[str]:
     return agent_log.user_arxiv_ids([line for lines in logs.values() for line in lines])
 
 
+def user_github_commits(repository: str, mode: str, variable: str) -> list[str]:
+    """agent のログの、利用者の発言にある GitHub の commit の URL の、リポジトリと commit（github:<持ち主>/<名前>@<commit>）。重なりを除いて、順に並べる。"""
+    branch = agent_log_hook.LOG_BRANCH
+    subprocess.run(["git", "fetch", "--quiet", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}"], check=True)
+    logs, _ = agent_log.read_branch(Path("."), f"origin/{branch}")
+    return agent_log.user_github_commits([line for lines in logs.values() for line in lines])
+
+
 QUERIES = {"GitHub": {f.__name__: f for f in (
     artifact_digest, downloaded_artifact_digest, declaration_checksum, experiment_output, artifact_json, artifact_line_count, prepared_dataset,
     file_array_checksums, observed_writers, observed_operations, observed_connections, observed_problem_correspondence, output_json_values,
-    llm_exchange_check, llm_response_values, chat_template_check, submission_check, experiment_run_count,
-    agent_log_check, user_arxiv_ids)}}
+    llm_exchange_check, llm_response_values, chat_template_check, prompt_template_check, submission_check, experiment_run_count,
+    agent_log_check, user_arxiv_ids, user_github_commits)}}

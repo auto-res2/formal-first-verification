@@ -2,10 +2,10 @@
 import re
 
 from ..schema.claims import LEAN, _given, lean_literal
-from . import behavior, code_location, configuration, github, literature, llm_judge, specification, types, value_range
+from . import behavior, cited, code_location, configuration, github, literature, llm_judge, paper, specification, types, value_range
 
 QUERIES = (github.QUERIES | specification.QUERIES | code_location.QUERIES | types.QUERIES | value_range.QUERIES | configuration.QUERIES
-           | behavior.QUERIES | llm_judge.QUERIES | literature.QUERIES)
+           | behavior.QUERIES | llm_judge.QUERIES | literature.QUERIES | cited.QUERIES | paper.QUERIES)
 STANDARD_AXIOMS = ["propext", "Classical.choice", "Quot.sound"]
 # proved% は、証明が通った定理だけを参照する。通らなかった定理は Lean が sorry で埋めて残すので、名前があるだけでは使えない
 HEADER = ["import Spec", "import Values", "open Spec Values",
@@ -20,10 +20,17 @@ def _query(repository: str, mode: str, name: str, variable: dict):
     return QUERIES[variable["verifier"]][variable["query"]](repository, mode, name, **variable.get("args", {}))
 
 
-def query_values(record: dict, repository: str, mode: str) -> tuple[dict, dict[str, str]]:
-    """変数を、検証器に問い合わせる。(JSON の値, 取れなかった理由) を返す。"""
+def needed_variables(record: dict, selected: set[str]) -> set[str]:
+    """selected の主張が使う、検証される値の名前。"""
+    return set().union(*(_needed(claim) for claim in record["claims"] if claim["id"] in selected))
+
+
+def query_values(record: dict, repository: str, mode: str, names: set[str]) -> tuple[dict, dict[str, str]]:
+    """names の変数を、検証器に問い合わせる。(JSON の値, 取れなかった理由) を返す。"""
     values, errors = {}, {}
     for name, variable in record["variables"].items():
+        if name not in names:
+            continue
         try:
             values[name] = _query(repository, mode, name, variable)
         except Exception as error:  # 取れなかった値を使う claim だけを、未検証にする
@@ -195,7 +202,7 @@ def write_theorems(record: dict, results: dict, available: set[str]) -> None:
     # 最後に言うこと（メインの claim が成り立つか）に、名前を付ける
     claims = {claim["id"]: claim for claim in record["claims"]}
     main = record["main_claim"]
-    if "verdict" in results[main]:
+    if "verdict" in results.get(main, {}):
         holds = results[main]["verdict"] == "真"
         statement = _statement(claims[main])
         lines.append(f"theorem main_claim : {statement if holds else f'¬ ({statement})'} := {main}_{'holds' if holds else 'fails'}")

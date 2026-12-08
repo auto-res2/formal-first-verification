@@ -159,3 +159,22 @@ def test_each_written_score_follows_reads_of_the_same_problem(stored):
     # b は、別の問題の提出を読んだ。c は、提出を読んでいない
     assert github.observed_problem_correspondence("r", "sanity", "v", "results/scores", ["results/submissions", "data/answers"]) == {
         "writtenCount": 3, "matchedCount": 1}
+
+
+def test_written_prompts_are_compared_with_the_template_applied_to_the_inputs(stored):
+    stored({"outputs/results/prompts/a.txt": "Model:\nmodel-a\nEnd", "outputs/results/prompts/b.txt": "Model:\nmodel-b\nEnd and more",
+            "outputs/results/prompts/c.txt": "Model:\nmodel-c\nEnd",
+            "outputs/data/inputs/a/partial.xml": "model-a", "outputs/data/inputs/b/partial.xml": "model-b"})
+    check = github.prompt_template_check("o/r", "sanity", "v", prompts="results/prompts", inputs="data/inputs", input_name="partial.xml",
+                                         template="Model:\n{partial_model}\nEnd", placeholder="{partial_model}")
+    # b は、ひな形に無い文が足されている。c は、入力が無い
+    assert check == {"template": "Model:\n{partial_model}\nEnd", "placeholder": "{partial_model}", "promptCount": 3, "mismatchedPromptCount": 2}
+
+
+def test_github_commits_are_read_only_from_what_the_user_said():
+    commit = "0123456789abcdef0123456789abcdef01234567"
+    lines = [json.dumps(entry).encode() for entry in [
+        {"type": "user", "message": {"content": f"cite https://github.com/owner/study/tree/{commit}"}},
+        {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t", "content": f"github.com/other/study/commit/{commit}"}]}},
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": f"https://github.com/third/study/blob/{commit}/a"}]}}]]
+    assert agent_log.user_github_commits(lines) == [f"github:owner/study@{commit}"]

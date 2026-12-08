@@ -2,7 +2,7 @@
 
 役目: agent のログ（hook が、GitHub のブランチ `agent-log` に足したもの）から、ログが改変されていないか、agent がテストデータを見ていないか、利用者が示した文献は何か、を取る。
 
-元のコード: `verifiers/agent_log.py`、`verifiers/github.py` の `agent_log_check`、`user_arxiv_ids`。ログの足し方は、[../observation/agent_log_hook.md](../observation/agent_log_hook.md)。
+元のコード: `verifiers/agent_log.py`、`verifiers/github.py` の `agent_log_check`、`user_arxiv_ids`、`user_github_commits`。ログの足し方は、[../observation/agent_log_hook.md](../observation/agent_log_hook.md)。
 
 ## 入力
 
@@ -38,6 +38,12 @@
 - 返す値: ログの、利用者の発言にある arXiv の URL（`abs`、`pdf`、`e-print`）の、識別子と版（`arXiv:<番号><版>`）。重なりを除いて、順に並べる。
 - 道具の戻り値と、`isMeta` の行は、利用者の発言に入れない。
 - 文献の照合（[literature.md](literature.md)）で、文献が、利用者から与えられたものかを見るのに使う。
+
+## user_github_commits
+
+- 返す値: ログの、利用者の発言にある GitHub の commit の URL（`tree`、`blob`、`commit` の後ろが 40 桁の commit）の、リポジトリと commit（`github:<持ち主>/<名前>@<commit>`）。重なりを除いて、順に並べる。
+- 道具の戻り値と、`isMeta` の行は、利用者の発言に入れない。
+- 引用する研究との照合（[cited.md](cited.md)）で、引用する研究が、利用者から与えられたものかを見るのに使う。
 
 ## 見つけられないもの
 

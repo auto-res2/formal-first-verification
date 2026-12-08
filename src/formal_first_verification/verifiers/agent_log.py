@@ -115,9 +115,13 @@ def content_hits(calls: list[dict], blacklisted: set[str], blacklisted_lines: se
 ARXIV_URL = re.compile(r"arxiv\.org/(?:abs|pdf|e-print)/(\d{4}\.\d{4,5}(?:v\d+)?)")
 
 
-def user_arxiv_ids(lines: list[bytes]) -> list[str]:
-    """ログの、利用者の発言（道具の戻り値ではないもの）にある arXiv の URL の、識別子と版。"""
-    found = set()
+# 研究のリポジトリの、commit を指す URL（tree、blob、commit）
+GITHUB_COMMIT_URL = re.compile(r"github\.com/([\w.-]+/[\w.-]+)/(?:tree|blob|commit)/([0-9a-f]{40})")
+
+
+def _user_texts(lines: list[bytes]) -> list[str]:
+    """ログの、利用者の発言（道具の戻り値ではないもの）の文。"""
+    texts = []
     for line in lines:
         try:
             entry = json.loads(line)
@@ -126,10 +130,19 @@ def user_arxiv_ids(lines: list[bytes]) -> list[str]:
         if not isinstance(entry, dict) or entry.get("type") != "user" or entry.get("isMeta"):
             continue
         content = (entry.get("message") or {}).get("content")
-        texts = [content] if isinstance(content, str) else [block.get("text", "") for block in content or []
-                                                              if isinstance(block, dict) and block.get("type") == "text"]
-        found |= {f"arXiv:{identifier}" for text in texts for identifier in ARXIV_URL.findall(text)}
-    return sorted(found)
+        texts += [content] if isinstance(content, str) else [block.get("text", "") for block in content or []
+                                                               if isinstance(block, dict) and block.get("type") == "text"]
+    return texts
+
+
+def user_arxiv_ids(lines: list[bytes]) -> list[str]:
+    """ログの、利用者の発言にある arXiv の URL の、識別子と版。"""
+    return sorted({f"arXiv:{identifier}" for text in _user_texts(lines) for identifier in ARXIV_URL.findall(text)})
+
+
+def user_github_commits(lines: list[bytes]) -> list[str]:
+    """ログの、利用者の発言にある GitHub の commit の URL の、リポジトリと commit。"""
+    return sorted({f"github:{name}@{commit}" for text in _user_texts(lines) for name, commit in GITHUB_COMMIT_URL.findall(text)})
 
 
 def check(logs: dict[str, list[bytes]], pushed: list[dict], locations: list[str], blacklisted: set[str],

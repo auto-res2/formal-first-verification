@@ -2,7 +2,7 @@
 
 役目: 実験が外とした通信を、中継の記録と OS の観測の記録から取り、実験の出力と照らす。
 
-元のコード: `verifiers/github.py` の `observed_connections`、`llm_exchange_check`、`llm_response_values`、`chat_template_check`、`submission_check`。記録の取り方は、[../observation/llm_proxy.md](../observation/llm_proxy.md) と [../observation/os_trace.md](../observation/os_trace.md)。
+元のコード: `verifiers/github.py` の `observed_connections`、`llm_exchange_check`、`llm_response_values`、`chat_template_check`、`prompt_template_check`、`submission_check`。記録の取り方は、[../observation/llm_proxy.md](../observation/llm_proxy.md) と [../observation/os_trace.md](../observation/os_trace.md)。
 
 ## 入力
 
@@ -81,6 +81,22 @@ llama.cpp のサーバー（詳しいログの設定で起動したもの）で�
   - template が、渡していないものを呼ぶと、当てられないので、一致しない数に入る。プロンプトと template のほかのもの（日付など）がモデルの入力に入っていれば、ここで分かる。
 - 手元の試しで保存した、llama.cpp のサーバー（b12977）と Qwen3-0.6B の応答 1 件では、jinja2 で当てたものと、サーバーの最終のプロンプトが一致した。
 
+## prompt_template_check
+
+実験が書いたプロンプトのファイルごとに、用意した入力に、ひな形を当てたもの（ひな形の中の `placeholder` を、その行の入力に置き換えたもの）と比べる。
+
+| 引数 | 中身 |
+|---|---|
+| `prompts` | 実験が書いたプロンプトのフォルダ（`outputs/` の下）。ファイルの名前（拡張子を除く）が、行の名前 |
+| `inputs`、`input_name` | 用意した入力のファイル（`outputs/<inputs>/<行の名前>/<input_name>`） |
+| `template`、`placeholder` | プロンプトのひな形と、その中の、入力を入れる印 |
+
+| 返す値 | 中身 |
+|---|---|
+| `template`、`placeholder` | 渡されたものを、そのまま返す（宣言と同じかは、Lean が比べる） |
+| `promptCount` | プロンプトのファイルの数 |
+| `mismatchedPromptCount` | 当てたものと一致しない数。入力が無い行のプロンプトも、ここに入る |
+
 ## submission_check
 
 `args`: `responses`、`submissions`（実験が書いた提出のフォルダ）、`inputs`、`input_name`。
@@ -97,6 +113,7 @@ llama.cpp のサーバー（詳しいログの設定で起動したもの）で�
 - 正解の行の照合は、行がそのまま入っているときだけ（20 文字以上で、正解にだけある行）。言い換え、一部だけ、形式を変えたものは、見つけられない。
 - 提出の照合は、提出の各行が、レスポンスか入力のどこかにあるかだけ。どの行を選んだか、並べ方は、見ない。
 - 接続の記録は、IPv4 と IPv6 だけ（[../observation/os_trace.md](../observation/os_trace.md)）。
+- `prompt_template_check` が扱うのは、印を、入力のファイルの中身に、そのまま置き換える形だけ。入力を加工してから入れるひな形、印が 2 種類以上あるひな形は、扱わない。
 - `llm_response_values` が読むのは、サーバーが応答に書いた値。サーバーが、書いた値のとおりに動いたかは、見ない。
 - `llm_response_values` は、欄が無いレスポンスが 1 つでもあると、値が取れない（その変数を使う claim が、未検証になる）。
 - `chat_template_check` が template に渡すのは、`messages` と `arguments` だけ。道具の定義（`tools`）を使うリクエストは、扱わない。
@@ -108,6 +125,7 @@ llama.cpp のサーバー（詳しいログの設定で起動したもの）で�
 
 - `test_llm_exchanges_are_matched_with_the_written_files`: やりとりと、書いたファイルの照合。
 - `test_operations_and_submissions_are_counted`: 接続の一覧と、提出の数。
+- `test_written_prompts_are_compared_with_the_template_applied_to_the_inputs`: プロンプトのひな形の照合。
 
 `tests/test_inference_server.py`。
 

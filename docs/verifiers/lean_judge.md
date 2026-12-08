@@ -9,10 +9,13 @@
 - 宣言（`formal/claims.json`）。欄は [../declaration.md](../declaration.md)。
 - 各検証器の問い合わせ（[../README.md](../README.md) の「検証器と問い合わせ」）。
 
-## 仕組み（verify <mode>）
+## 仕組み（verify <mode> <主張の番号>）
+
+対象は、その主張と、その下の主張（その主張から、前提をたどって着くもの）。ほかの主張の、前の値（`verified`）と結果（`result`）は、そのまま残す。
+メインの主張と、論文の主張のように、検証する時が違う主張を、同じ宣言のファイルに置くために、対象を分ける。
 
 1. 宣言を読み、`Spec.lean` を書く。
-2. 変数ごとに、`verifier` と `query` の問い合わせを呼び（`args` を渡す）、値を取る。
+2. 対象の主張が使う変数ごとに、`verifier` と `query` の問い合わせを呼び（`args` を渡す）、値を取る。
    - 取れなかった変数は、理由を残す。
    - 取れた値は、宣言のファイルの `variables.<名前>.verified` に書く（`value`、`mode`、`verify_run` = `GITHUB_RUN_ID`）。
 3. `Values.lean` を書き（取れた値ごとに `def <名前> : <型> := <値>`）、`lake build Spec Values` でビルドする。

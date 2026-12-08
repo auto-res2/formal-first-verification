@@ -101,6 +101,11 @@ def load_schema() -> dict:
     return record
 
 
+def declared_commit(record: dict) -> str:
+    """宣言した、実験コードの commit（L01.value）。"""
+    return re.search(r'def L01\.value : String := "([0-9a-f]{40})"', "\n".join(entry["lean"] for entry in record["declarations"])).group(1)
+
+
 def stored(record: dict) -> dict:
     """スキーマに書くもの。読み足したもの（命題の引数）は書かない。"""
     return record | {"claims": [{k: v for k, v in claim.items() if k != "arguments"} for claim in record["claims"]]}

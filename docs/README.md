@@ -7,17 +7,19 @@
 
 ## 全体の流れ
 
-実験リポジトリの一番上で、4 つの命令を動かす（`__main__.py`）。
+実験リポジトリの一番上で、5 つの命令を動かす（`__main__.py`）。
 
 | 命令 | すること | 文書 |
 |---|---|---|
 | `run full\|sanity` | 宣言が指定する commit を取り出し、その中で `execute` を動かす | [observation/run.md](observation/run.md) |
 | `execute full\|sanity` | データを用意し、実験を見張り役の下で実行し、観測したものを `run-output/` に集める | [observation/run.md](observation/run.md)、[observation/os_trace.md](observation/os_trace.md)、[observation/llm_proxy.md](observation/llm_proxy.md)、[observation/inference_server.md](observation/inference_server.md) |
 | `lean` | 宣言から、`Spec.lean` と `Specifications.lean` を書き出す | [declaration.md](declaration.md) |
-| `verify full\|sanity` | 変数の値を検証器に問い合わせ、Lean で claim ごとに判定し、結果を宣言のファイルに書く | [verifiers/lean_judge.md](verifiers/lean_judge.md) と、各検証器 |
+| `verify full\|sanity <主張の番号>` | その主張と、その下の主張について、変数の値を検証器に問い合わせ、Lean で claim ごとに判定し、結果を宣言のファイルに書く | [verifiers/lean_judge.md](verifiers/lean_judge.md) と、各検証器 |
+| `paper_values <論文のファイル> <書き出すファイル>` | 論文が使う埋め込みの定義を、今のスキーマから作る | [verifiers/paper.md](verifiers/paper.md) |
 
 - 実験の workflow（テンプレートの側）が `run` を動かし、`run-output/` を artifact（名前は `run-output`）として GitHub に上げる。
 - 検証の workflow が `verify` を動かす。検証器は、その artifact と、GitHub の記録から値を取る。
+- 論文を書く研究では、検証の結果をリポジトリに置いた後に、論文のビルドの workflow が `paper_values` を動かして PDF を作り、論文の検証の workflow が、論文の主張について `verify` を動かす。
 
 ### Actions の runner で動くもの
 
@@ -26,7 +28,11 @@ workflow は、テンプレート（実験リポジトリの `.github/workflows/
 | workflow | runner ですること | 残すもの |
 |---|---|---|
 | `run_experiment.yml` | 履歴をすべて取って checkout する（宣言の commit を取り出すため）→ uv を入れる → `run <mode>` | artifact `run-output`（`run-output/`） |
-| `verify_claims.yml` | checkout → uv を入れる → elan で Lean を入れる（版は `formal/lean/lean-toolchain`）→ `lake exe cache get`（Mathlib のビルド済みのファイル）→ `verify <mode>` | artifact `verified-values`（`formal/claims.json`、`formal/lean/` の `Spec.lean`、`Specifications.lean`、`Values.lean`、`Theorems.lean`） |
+| `verify_claims.yml` | checkout → uv を入れる → elan で Lean を入れる（版は `formal/lean/lean-toolchain`）→ `lake exe cache get`（Mathlib のビルド済みのファイル）→ `verify <mode> <メインの主張の番号>` | artifact `verified-values`（`formal/claims.json`、`formal/lean/` の `Spec.lean`、`Specifications.lean`、`Values.lean`、`Theorems.lean`） |
+| `build_paper.yml`（論文を書く研究） | checkout → uv と TeX を入れる → `paper_values` → PDF をビルドする | artifact `paper`（論文のファイル、`values.tex`、PDF） |
+| `verify_paper.yml`（論文を書く研究） | `verify_claims.yml` と同じ用意 → `verify <mode> <論文の主張の番号>` | artifact `verified-paper`（`verified-values` と同じファイル） |
+
+- 引用する研究と照合する研究では、`verify_claims.yml` が、この研究のリポジトリを履歴ごと取り出し、引用する研究のリポジトリを、履歴ごと `cited/<持ち主>/<名前>` に取り出す（[verifiers/cited.md](verifiers/cited.md)）。
 
 - 命令は、どちらも、検証機構を commit で指して動かす。
 
@@ -65,6 +71,8 @@ workflow は、テンプレート（実験リポジトリの `.github/workflows/
 | [verifiers/communication.md](verifiers/communication.md) | 通信の検証（レスポンスの欄の値、chat template の照合を含む）と、提出の照合 | `verifiers/github.py` の `llm_exchange_check` ほか |
 | [verifiers/agent_log.md](verifiers/agent_log.md) | agent のログの照合（改変、テストデータを見ていないか、利用者が示した文献） | `verifiers/agent_log.py`、`verifiers/github.py` の `agent_log_check` ほか |
 | [verifiers/literature.md](verifiers/literature.md) | 文献の照合 | `verifiers/literature.py` |
+| [verifiers/cited.md](verifiers/cited.md) | 引用する研究との照合（スキーマの値、宣言の違い、実験コードの違い） | `verifiers/cited.py` |
+| [verifiers/paper.md](verifiers/paper.md) | 論文の照合（埋め込みの値とリンク、埋め込み以外の数） | `verifiers/paper.py` |
 
 ## 検証器と問い合わせ
 
@@ -74,13 +82,15 @@ workflow は、テンプレート（実験リポジトリの `.github/workflows/
 |---|---|---|
 | `GitHub` | `artifact_digest`、`downloaded_artifact_digest`、`declaration_checksum`、`experiment_output`、`artifact_json`、`artifact_line_count`、`prepared_dataset`、`file_array_checksums`、`output_json_values`、`experiment_run_count` | [verifiers/github.md](verifiers/github.md) |
 | `GitHub` | `observed_writers`、`observed_operations`、`observed_problem_correspondence` | [verifiers/file_access.md](verifiers/file_access.md) |
-| `GitHub` | `observed_connections`、`llm_exchange_check`、`llm_response_values`、`chat_template_check`、`submission_check` | [verifiers/communication.md](verifiers/communication.md) |
-| `GitHub` | `agent_log_check`、`user_arxiv_ids` | [verifiers/agent_log.md](verifiers/agent_log.md) |
+| `GitHub` | `observed_connections`、`llm_exchange_check`、`llm_response_values`、`chat_template_check`、`prompt_template_check`、`submission_check` | [verifiers/communication.md](verifiers/communication.md) |
+| `GitHub` | `agent_log_check`、`user_arxiv_ids`、`user_github_commits` | [verifiers/agent_log.md](verifiers/agent_log.md) |
 | `仕様 S の検査` | `specification_check` | [verifiers/specification.md](verifiers/specification.md) |
 | `コードの場所の検査` | `code_location_check` | [verifiers/code_location.md](verifiers/code_location.md) |
 | `型の検証` | `type_check` | [verifiers/types.md](verifiers/types.md) |
 | `値の範囲の検証` | `range_check` | [verifiers/value_range.md](verifiers/value_range.md) |
 | `構成の検証` | `configuration_check` | [verifiers/configuration.md](verifiers/configuration.md) |
 | `振る舞いの検証` | `behavior_check` | [verifiers/behavior.md](verifiers/behavior.md) |
-| `LLM as a judge` | `code_llm_judgement` | [verifiers/llm_judge.md](verifiers/llm_judge.md) |
+| `LLM as a judge` | `code_llm_judgement`、`paper_llm_judgement` | [verifiers/llm_judge.md](verifiers/llm_judge.md) |
 | `文献の照合` | `literature_check` | [verifiers/literature.md](verifiers/literature.md) |
+| `引用する研究との照合` | `cited_study_check`、`cited_declaration_check`、`cited_code_check` | [verifiers/cited.md](verifiers/cited.md) |
+| `論文の照合` | `paper_check` | [verifiers/paper.md](verifiers/paper.md) |
