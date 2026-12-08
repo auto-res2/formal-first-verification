@@ -12,6 +12,7 @@
 
 検証は、論文のビルドの workflow の run の artifact（論文のファイル、埋め込みの定義、PDF）を、その run の commit のスキーマと照らす。
 """
+import hashlib
 import json
 import os
 import re
@@ -209,6 +210,10 @@ def _parts(body: str) -> tuple[str, str]:
     return LINK.sub(lambda link: link.group(2), body), " ".join(link.group(1) for link in LINK.finditer(body))
 
 
+def _checksums(pairs: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    return [(name, hashlib.sha256(text.encode()).hexdigest()) for name, text in pairs]
+
+
 def _build(repository: str, mode: str) -> tuple[dict, dict[str, str]]:
     """論文のビルドの、その mode の、成功した最新の run と、その artifact のファイル（名前 → 中身。PDF を除く）。"""
     succeeded = [run for run in github._runs(repository, mode, BUILD_WORKFLOW) if run["conclusion"] == "success"]
@@ -238,6 +243,8 @@ def paper_check(repository: str, mode: str, variable: str, source: str, main_cla
     schemaMatchesVerificationOutput は、その commit のスキーマが、検証の workflow が出力したスキーマと同じか。
     embeddedValues と links は、論文が使う埋め込みごとの、ビルドに使った定義の、書く文字と、リンクの先。
     schemaValues と sourceLines は、同じ名前について、その commit のスキーマから作り直した、書く文字と、元の行の URL。
+    embeddedValueChecksums、schemaValueChecksums、linkChecksums、sourceLineChecksums は、それぞれの、名前ごとの SHA-256。
+    Lean が比べるのは、こちら（Lean の中で長い文字列を比べると、メモリが足りなくなる）。
     writtenNumbers は、本文に、埋め込み以外で書かれた数。embeddedVerdicts と embeddedClaims は、判定と番号を埋め込んだ主張。
     nonTrueClaims は、main_claim の下の主張のうち、判定が真でないもの（偽、検証不能、値が取れない、決められない）。"""
     build, files = _build(repository, mode)
@@ -256,11 +263,13 @@ def paper_check(repository: str, mode: str, variable: str, source: str, main_cla
             expected[name] = ("（スキーマに無い）", "")
     kinds = {claim["id"]: kind(claim["result"]) for claim in under(record, main_claim)}
     listed = {name.partition(":")[2] for name in names if name.startswith("list:")}
+    texts = {"embeddedValues": [(name, built[name][0]) for name in names], "schemaValues": [(name, expected[name][0]) for name in names],
+             "links": [(name, built[name][1]) for name in names], "sourceLines": [(name, expected[name][1]) for name in names]}
     return {"source": source, "mainClaim": main_claim, "buildCommit": commit,
             "sourceMatchesBuildCommit": built_source == _committed(repository, commit, source),
             "schemaMatchesVerificationOutput": schema_text == _verification_output(repository, mode),
-            "embeddedValues": [(name, built[name][0]) for name in names], "schemaValues": [(name, expected[name][0]) for name in names],
-            "links": [(name, built[name][1]) for name in names], "sourceLines": [(name, expected[name][1]) for name in names],
+            **texts, "embeddedValueChecksums": _checksums(texts["embeddedValues"]), "schemaValueChecksums": _checksums(texts["schemaValues"]),
+            "linkChecksums": _checksums(texts["links"]), "sourceLineChecksums": _checksums(texts["sourceLines"]),
             "writtenNumbers": written_numbers(built_source),
             "embeddedVerdicts": [name.partition(":")[2] for name in names if name.startswith("verdict:")],
             "embeddedClaims": sorted({name.partition(":")[2] for name in names if name.startswith("claim:")}

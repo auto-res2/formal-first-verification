@@ -129,6 +129,8 @@ def test_a_paper_built_from_the_schema_matches_it(built):
     assert (check["source"], check["mainClaim"], check["buildCommit"]) == ("paper/main.tex", "C01", "abc")
     assert check["sourceMatchesBuildCommit"] and check["schemaMatchesVerificationOutput"]
     assert check["embeddedValues"] == check["schemaValues"] and check["links"] == check["sourceLines"] and check["writtenNumbers"] == []
+    assert check["embeddedValueChecksums"] == check["schemaValueChecksums"] and check["linkChecksums"] == check["sourceLineChecksums"]
+    assert all(len(checksum) == 64 for name, checksum in check["embeddedValueChecksums"] + check["linkChecksums"])
     assert check["embeddedVerdicts"] == ["C01"] and check["nonTrueClaims"] == ["R002", "C01"] and check["embeddedClaims"] == ["C01", "R002"]
 
 
@@ -137,6 +139,8 @@ def test_changed_values_links_and_files_are_found(built):
     check = built(values=defined.replace("{0.9270}", "{0.5000}").replace("blob/abc", "blob/def"))
     assert ("value:meanError", "0.5000") in check["embeddedValues"] and ("value:meanError", "0.9270") in check["schemaValues"]
     assert all(link not in check["sourceLines"] for link in check["links"])
+    assert check["embeddedValueChecksums"] != check["schemaValueChecksums"]
+    assert all(link not in check["sourceLineChecksums"] for link in check["linkChecksums"])
     check = built(committed_source=SOURCE + "%", verification_output=schema().replace("137", "138"))
     assert not check["sourceMatchesBuildCommit"] and not check["schemaMatchesVerificationOutput"]
     # 論文に書いていない、真でない主張は、埋め込んだ主張に入らない
