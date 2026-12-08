@@ -81,6 +81,7 @@ def test_the_cited_study_is_read_at_the_declared_commit(studies):
     check = cited.cited_study_check("owner/own", "full", "v", "owner/base", commit, "meanError", "C11")
     assert check["source"] == f"github:owner/base@{commit}" and len(check["checksum"]) == 64
     assert (check["value"], check["meaning"], check["valueMode"], check["claimVerdict"]) == (Fraction(1, 2), "平均", "full", "真")
+    assert (check["valueVariable"], check["claim"]) == ("meanError", "C11")
 
 
 def test_lean_text_is_split_into_named_definitions():

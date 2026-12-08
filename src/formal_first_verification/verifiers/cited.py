@@ -46,16 +46,17 @@ def cited_study_check(repository: str, mode: str, variable: str, cited_repositor
     """引用する研究を、宣言した commit で読んだ結果。
 
     source は、取り出したリポジトリの取得元と commit（github:<持ち主>/<名前>@<commit>）。checksum は、その commit のスキーマの SHA-256。
-    value、meaning、valueMode は、スキーマの変数 value_variable の、検証された値、意味、値の元の run の mode。claimVerdict は、claim の判定（判定が無ければ、結果の種類）。"""
+    valueVariable と claim は、渡されたもの。value、meaning、valueMode は、スキーマの変数 value_variable の、検証された値、意味、値の元の run の mode。
+    claimVerdict は、claim の判定（判定が無ければ、結果の種類）。"""
     folder = CITED / cited_repository
     origin = re.search(r"github\.com[:/](.+?)(?:\.git)?$", _git(folder, "remote", "get-url", "origin").strip()).group(1)
     text = _show(folder, cited_commit, SCHEMA_PATH)
     record = json.loads(text)
     referred = record["variables"][value_variable]
     result = next(entry for entry in record["claims"] if entry["id"] == claim)["result"]
-    return {"source": f"github:{origin}@{cited_commit}", "checksum": hashlib.sha256(text.encode()).hexdigest(),
+    return {"source": f"github:{origin}@{cited_commit}", "checksum": hashlib.sha256(text.encode()).hexdigest(), "valueVariable": value_variable,
             "value": Fraction(str(referred["verified"]["value"])), "meaning": referred["meaning"], "valueMode": referred["verified"]["mode"],
-            "claimVerdict": result.get("verdict", result["status"])}
+            "claim": claim, "claimVerdict": result.get("verdict", result["status"])}
 
 
 def definitions(text: str) -> dict[str, str]:

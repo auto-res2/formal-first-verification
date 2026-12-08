@@ -20,6 +20,7 @@
 |---|---|
 | `source` | `github:<持ち主>/<名前>@<commit>`。持ち主と名前は、取り出したリポジトリの取得元（`origin` の URL）から読む |
 | `checksum` | その commit のスキーマ（`formal/claims.json`）の SHA-256 |
+| `valueVariable`、`claim` | 渡されたものを、そのまま返す（宣言と同じかは、Lean が比べる） |
 | `value` | 変数 `value_variable` の、検証された値（有理数） |
 | `meaning` | その変数の、意味の文 |
 | `valueMode` | その値の元の run の mode（`full` か `sanity`） |
