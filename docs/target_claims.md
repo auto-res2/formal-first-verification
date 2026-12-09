@@ -101,7 +101,7 @@ abbrev T01 (引数) (sentenceT01 : SentenceCheck) : Prop :=
 
 ## 論文全体の条件（verify_target_paper）
 
-PDF のビルド（`build_target_paper.yml`）の後に動かす。ビルドの、成功した最新の run の artifact（`target-paper`）を、その run の commit のファイルと照らし、`TP01` を Lean に判定させる。git の履歴を読むので、checkout は履歴ごと取る。
+PDF のビルド（`build_target_paper.yml`）の後に動かす。ビルドの、成功した最新の run の artifact（`target-paper`）を、その run の commit のファイルと照らし、`TP01` を Lean に判定させる。許す公理は、スキーマの `axioms`（propext など）。git の履歴を読むので、checkout は履歴ごと取る。
 
 ```lean
 structure TargetPaperCheck where

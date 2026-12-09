@@ -191,8 +191,8 @@ def test_the_paper_has_true_and_unverifiable_sentences_and_the_review_view_links
 
 
 def test_the_paper_wide_condition_is_a_lean_row_over_the_check_of_the_built_paper():
-    record = target_claims.paper_check_record({"declaredClaims": ["C01"]})
-    assert record["lean_order"] == ["TP01"] and record["preamble"].startswith("structure TargetPaperCheck where")
+    record = target_claims.paper_check_record({"declaredClaims": ["C01"]}, ["propext"])
+    assert record["lean_order"] == ["TP01"] and record["axioms"] == ["propext"] and record["preamble"].startswith("structure TargetPaperCheck where")
     lines = lean_judge.candidates(record, {"targetPaperCheck"})
     assert "theorem TP01_holds : TP01 targetPaperCheck := by decide +kernel" in lines
 

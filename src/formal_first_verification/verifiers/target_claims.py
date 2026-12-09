@@ -408,10 +408,10 @@ def paper_check(repository: str) -> dict:
             "negatedTargets": sorted({target["negates"] for target in shown if "negates" in target})}
 
 
-def paper_check_record(check: dict) -> dict:
-    """論文全体の条件の主張（TP01）と、その値だけのスキーマ。"""
+def paper_check_record(check: dict, axioms: list[str]) -> dict:
+    """論文全体の条件の主張（TP01）と、その値だけのスキーマ。axioms は、スキーマで許す公理（propext など）。"""
     claim = {"id": "TP01", "kind": "", "arguments": [{"name": "targetPaperCheck", "type": "TargetPaperCheck"}],
              "explanation": PAPER_CHECK_EXPLANATION, "proposition": PAPER_CHECK_PROPOSITION}
     variable = {"type": "TargetPaperCheck", "meaning": "ターゲット主張の論文のビルドの run を、その commit のファイルと照らした結果", "verified": {"value": check}}
-    return {"preamble": PAPER_CHECK_TYPE, "declarations": [], "axioms": [], "variables": {"targetPaperCheck": variable},
+    return {"preamble": PAPER_CHECK_TYPE, "declarations": [], "axioms": axioms, "variables": {"targetPaperCheck": variable},
             "claims": [claim], "lean_order": ["TP01"]}

@@ -170,7 +170,7 @@ def verify_target_claims() -> None:
 def verify_target_paper() -> None:
     """ターゲット主張の論文のビルドの run を、その commit のファイルと照らし、論文全体の条件（TP01）を Lean に判定させ、結果を書く。"""
     check = target_claims.paper_check(_repository())
-    record = target_claims.paper_check_record(check)
+    record = target_claims.paper_check_record(check, json.loads(SCHEMA.read_text(encoding="utf-8"))["axioms"])
     claims.write_spec(record)
     judged, _ = judge_with_lean(record, {})
     _report("TP01", judged["TP01"])
