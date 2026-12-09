@@ -7,7 +7,7 @@
 
 ## 全体の流れ
 
-実験リポジトリの一番上で、5 つの命令を動かす（`__main__.py`）。
+実験リポジトリの一番上で、次の命令を動かす（`__main__.py`）。
 
 | 命令 | すること | 文書 |
 |---|---|---|
@@ -15,6 +15,7 @@
 | `execute full\|sanity` | データを用意し、実験を見張り役の下で実行し、観測したものを `run-output/` に集める | [observation/run.md](observation/run.md)、[observation/os_trace.md](observation/os_trace.md)、[observation/llm_proxy.md](observation/llm_proxy.md)、[observation/inference_server.md](observation/inference_server.md) |
 | `lean` | 宣言から、`Spec.lean` と `Specifications.lean` を書き出す | [declaration.md](declaration.md) |
 | `verify full\|sanity <主張の番号>` | その主張と、その下の主張について、変数の値を検証器に問い合わせ、Lean で claim ごとに判定し、結果を宣言のファイルに書く | [verifiers/lean_judge.md](verifiers/lean_judge.md) と、各検証器 |
+| `verify_target_claims` | ターゲット主張を、スキーマにある検証済みの値で、Lean に判定させ、結果をターゲット主張のファイルに書く | [target_claims.md](target_claims.md) |
 | `paper_values <論文のファイル> <書き出すファイル>` | 論文が使う埋め込みの定義を、今のスキーマから作る | [verifiers/paper.md](verifiers/paper.md) |
 | `paper_review_view <論文のファイル> <書き出すファイル>` | 論文から、開発用の版（文の番号と、埋め込みの無い文の色分け）を作る | [verifiers/paper.md](verifiers/paper.md) |
 

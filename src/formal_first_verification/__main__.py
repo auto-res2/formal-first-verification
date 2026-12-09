@@ -5,6 +5,8 @@
   python -m formal_first_verification lean                 宣言と claims の形式化から、Spec.lean を書き出す
   python -m formal_first_verification verify full|sanity <主張の番号>
                                                            その主張と、その下の主張について、変数の値を検証器から取り、Lean で判定し、結果を宣言のファイルに書く
+  python -m formal_first_verification verify_target_claims
+                                                           ターゲット主張を、スキーマにある検証済みの値で、Lean に判定させ、結果をターゲット主張のファイルに書く
   python -m formal_first_verification paper_values <論文のファイル> <書き出すファイル>
                                                            論文が使う埋め込みの定義を、今のスキーマから作る
   python -m formal_first_verification paper_review_view <論文のファイル> <書き出すファイル>
@@ -18,7 +20,7 @@ import sys
 from .observation.run import execute, run
 from .schema import claims
 from .schema.claims import FORMAL, SCHEMA
-from .verifiers import lean_judge, paper
+from .verifiers import lean_judge, paper, target_claims
 
 
 def write_schema(record: dict) -> None:
@@ -30,6 +32,22 @@ def lean() -> None:
     record = claims.load_schema()
     claims.write_spec(record)
     claims.write_specifications(record)
+
+
+def judge_with_lean(record: dict, errors: dict[str, str]) -> tuple[dict, set[str]]:
+    """スキーマの値を Values.lean に書き、値の揃った claim の定理の候補を Lean に通し、claim ごとの結果と、値のある変数の名前を返す。"""
+    lean_judge.write_values(record)
+    lean = FORMAL / "lean"
+    subprocess.run(["lake", "build", "Spec", "Values"], cwd=lean, check=True)
+
+    available = {name for name, variable in record["variables"].items() if "verified" in variable}
+    path = lean / "Candidates.lean"
+    candidates = "\n".join(lean_judge.HEADER + lean_judge.candidates(record, available)) + "\n"
+    path.write_text(candidates, encoding="utf-8")
+    # Lean は、エラーが 100 個（maxErrors の既定）で止まる。claim ごとに、通らない側の定理がエラーになるので、上限を上げる
+    output = subprocess.run(["lake", "env", "lean", "-DmaxErrors=100000", path.name], cwd=lean, capture_output=True, text=True).stdout
+    path.unlink()
+    return lean_judge.judge(record, lean_judge.read_axioms(output), errors, lean_judge.read_errors(output, candidates)), available
 
 
 def verify(mode: str, root: str) -> None:
@@ -51,18 +69,7 @@ def verify(mode: str, root: str) -> None:
         record["variables"][name]["verified"] = {"value": value, "mode": mode, "verify_run": os.environ.get("GITHUB_RUN_ID")}
     for name, reason in errors.items():
         print(f"値が取れない {name}: {reason}")
-    lean_judge.write_values(record)
-    lean = FORMAL / "lean"
-    subprocess.run(["lake", "build", "Spec", "Values"], cwd=lean, check=True)
-
-    available = {name for name, variable in record["variables"].items() if "verified" in variable}
-    path = lean / "Candidates.lean"
-    candidates = "\n".join(lean_judge.HEADER + lean_judge.candidates(record, available)) + "\n"
-    path.write_text(candidates, encoding="utf-8")
-    # Lean は、エラーが 100 個（maxErrors の既定）で止まる。claim ごとに、通らない側の定理がエラーになるので、上限を上げる
-    output = subprocess.run(["lake", "env", "lean", "-DmaxErrors=100000", path.name], cwd=lean, capture_output=True, text=True).stdout
-    path.unlink()
-    judged = lean_judge.judge(record, lean_judge.read_axioms(output), errors, lean_judge.read_errors(output, candidates))
+    judged, available = judge_with_lean(record, errors)
     results = {name: result for name, result in judged.items() if name in selected}
     for claim in record["claims"]:
         if claim["id"] in results | kept:
@@ -77,7 +84,34 @@ def verify(mode: str, root: str) -> None:
         sys.exit(1)
 
 
+def verify_target_claims() -> None:
+    """ターゲット主張を、スキーマにある検証済みの値で、Lean に判定させ、命題と結果をターゲット主張のファイルに書く。検証器には問い合わせない。"""
+    previous = json.loads(SCHEMA.read_text(encoding="utf-8"))
+    stored = json.loads(target_claims.TARGET_CLAIMS.read_text(encoding="utf-8"))
+    record = target_claims.with_target_claims(claims.load_schema(), stored["target_claims"])
+    for name, variable in previous["variables"].items():
+        if "verified" in variable:
+            record["variables"][name]["verified"] = variable["verified"]
+    claims.write_spec(record)
+    errors = {name: "スキーマに、検証済みの値が無い" for name, variable in record["variables"].items() if "verified" not in variable}
+    judged, available = judge_with_lean(record, errors)
+    # スキーマの主張の判定は、スキーマの値から Lean が出し直す。スキーマに書いてある判定と違えば、スキーマの値か判定が、検証の出力のままでない
+    differing = [claim["id"] for claim in previous["claims"] if "result" in claim
+                 and (claim["result"]["status"], claim["result"].get("verdict")) != (judged[claim["id"]]["status"], judged[claim["id"]].get("verdict"))]
+    if differing:
+        sys.exit(f"スキーマにある判定が、スキーマの値から Lean が出す判定と違う: {differing}")
+    lean_judge.write_theorems(record, judged, available)
+    propositions = {claim["id"]: claim["proposition"] for claim in record["claims"]}
+    for target in stored["target_claims"]:
+        target["proposition"], target["result"] = propositions[target["id"]], judged[target["id"]]
+        print(f"{target['id']}: {target['result']['status']} {target['result'].get('verdict', '')}"
+              + (f"（{target['result']['reason']}）" if "reason" in target["result"] else ""))
+    target_claims.TARGET_CLAIMS.write_text(json.dumps(stored, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    if any(target["result"]["status"] == "unverified" for target in stored["target_claims"]):
+        sys.exit(1)
+
+
 if __name__ == "__main__":
     command, arguments = sys.argv[1], sys.argv[2:]
-    {"run": run, "execute": execute, "lean": lean, "verify": verify, "paper_values": paper.write_values,
+    {"run": run, "execute": execute, "lean": lean, "verify": verify, "verify_target_claims": verify_target_claims, "paper_values": paper.write_values,
      "paper_review_view": paper.write_review_view}[command](*arguments)

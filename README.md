@@ -23,6 +23,7 @@ python -m formal_first_verification run full|sanity      # 宣言が指定する
 python -m formal_first_verification execute full|sanity  # データを用意し、実験を実行し、観測したものを run-output/ に集める
 python -m formal_first_verification lean                 # 宣言と claims の形式化から、Spec.lean を書き出す
 python -m formal_first_verification verify full|sanity   # 値を検証器から取り、Lean で各 claim を判定し、結果を宣言のファイルに書く
+python -m formal_first_verification verify_target_claims  # ターゲット主張を、スキーマにある検証済みの値で、Lean に判定させる
 ```
 
 実験リポジトリは、テンプレート（`auto-res2/formal-first-experiment-template`）から作る。テンプレートには、実行用と検証用の workflow、Lean のプロジェクトの設定、agent の hook の設定が入っている。どれも、この検証機構を、commit を指定して入れる。
