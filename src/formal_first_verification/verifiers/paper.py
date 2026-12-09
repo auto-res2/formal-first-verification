@@ -39,6 +39,17 @@ EXCLUDED_COMMANDS, EXCLUDED_ENVIRONMENT = ("author", "affiliate", "jaddress"), "
 STRUCTURAL_COMMANDS = ("documentclass", "usepackage", "input", "label", "ref", "cite", "begin", "end", "bibliographystyle", "bibliography",
                        "vspace", "hspace", MACRO)
 NUMBER = re.compile(r"[0-9０-９]+(?:[.,][0-9０-９]+)*")
+# 開発用の版で、文を数える所（要旨と本文）と、その中で数えない所（図、表、文献の一覧）
+REVIEW_REGIONS, REVIEW_SKIPPED = ("abstract", "document"), ("figure", "table", EXCLUDED_ENVIRONMENT)
+# 文の一部でない行（コメント、環境の始めと終わり、題の出力、節の見出し、箇条書きの項目）
+REVIEW_STRUCTURAL = re.compile(r"\s*(%|\\(begin|end|maketitle|(sub)*section|paragraph|item)(?![A-Za-z@]))")
+# 色の指定は、ビルドの workflow と同じ dvipdfmx に合わせる
+REVIEW_PREAMBLE = """\\usepackage[dvipdfmx]{color}
+\\definecolor{unbackedsentence}{rgb}{0.54,0.01,0.01}
+\\newcounter{sentence}
+\\newcommand{\\sentencenumber}{\\nobreak\\stepcounter{sentence}\\textsuperscript{\\thesentence}}
+\\newcommand{\\backedsentence}[1]{#1\\sentencenumber}
+\\newcommand{\\unbackedsentence}[1]{\\textcolor{unbackedsentence}{#1\\sentencenumber}}"""
 
 
 def kind(result: dict) -> str:
@@ -172,6 +183,60 @@ def write_values(source_path: str, output_path: str) -> None:
     address = schema_address(os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_SHA"])
     Path(output_path).write_text(definitions(SCHEMA.read_text(encoding="utf-8"), Path(source_path).read_text(encoding="utf-8"), address),
                                  encoding="utf-8")
+
+
+def _marked_sentences(text: str) -> str:
+    """続いた本文の行を、「。」の後ろで分け、「。」で終わるものを、文の命令で包む。埋め込みのある文は \\backedsentence、無い文は \\unbackedsentence。"""
+    marked = []
+    for piece in re.split(r"(?<=。)", text):
+        sentence = piece.strip()
+        if not sentence.endswith("。"):
+            marked.append(piece)
+            continue
+        command = "backedsentence" if USE.search(_without_comments(sentence)) else "unbackedsentence"
+        lead, trail = piece[:len(piece) - len(piece.lstrip())], piece[len(piece.rstrip()):]
+        marked.append(f"{lead}\\{command}{{{sentence}}}{trail}")
+    return "".join(marked)
+
+
+def review_view(source: str) -> str:
+    """開発用の版。要旨と本文の文の終わりに、通し番号を付け、埋め込みの無い文を、暗い赤にする。論文のファイルそのものには、印を入れない。
+
+    文は、「。」で終わるものだけ。図、表、文献の一覧の中、節の見出し、箇条書きの項目は、そのままにする。"""
+    lines, text, regions, skipped, defined = [], [], 0, None, False
+
+    def flush():
+        if text:
+            lines.append(_marked_sentences("\n".join(text)))
+            text.clear()
+
+    for line in source.split("\n"):
+        edge = re.match(r"\s*\\(begin|end)\{(\w+)\*?\}", line)
+        side, name = edge.groups() if edge else (None, None)
+        if skipped is not None:
+            lines.append(line)
+            if side == "end" and name == skipped:
+                skipped = None
+            continue
+        if regions and line.strip() and not REVIEW_STRUCTURAL.match(line):
+            text.append(line)
+            continue
+        flush()
+        if name in REVIEW_REGIONS:
+            regions += 1 if side == "begin" else -1
+            if not defined:
+                # 要旨は、本文の始まりより前で組まれるので、印の定義は、要旨と本文のうち、先に始まるほうの前に置く
+                lines.append(REVIEW_PREAMBLE)
+                defined = True
+        elif side == "begin" and name in REVIEW_SKIPPED:
+            skipped = name
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def write_review_view(source_path: str, output_path: str) -> None:
+    """命令 paper_review_view。論文のファイルから、開発用の版を作って、書く。"""
+    Path(output_path).write_text(review_view(Path(source_path).read_text(encoding="utf-8")), encoding="utf-8")
 
 
 def _drop(text: str, start: int) -> int:

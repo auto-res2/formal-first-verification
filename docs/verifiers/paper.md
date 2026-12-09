@@ -2,7 +2,7 @@
 
 役目: 論文（LaTeX）に、スキーマ（`formal/claims.json`）の値を、埋め込みとして入れる。ビルドした論文を、その commit のスキーマと照らす。
 
-元のコード: `verifiers/paper.py`、`__main__.py` の `paper_values`。LLM の判定は、[llm_judge.md](llm_judge.md)。
+元のコード: `verifiers/paper.py`、`__main__.py` の `paper_values` と `paper_review_view`。LLM の判定は、[llm_judge.md](llm_judge.md)。
 
 ## 埋め込み
 
@@ -31,6 +31,17 @@
 - 名前を読めない埋め込み、スキーマに無い埋め込みが 1 つでもあれば、止まる。
 - 書き出すファイルは、1 行目が `\schema` の定義、2 行目からが、埋め込みごとの定義（`\expandafter\def\csname schema@<名前>\endcsname{…}`）。論文は、これを `\input` で読む。リンクには、`hyperref` が要る。
 - 書く文字は、空白と `>` の後ろで分けて、分けたものごとに、折り返さない箱（`\mbox`）に入れたリンクにする。リンクが行やページをまたぐと、図や表の前後で、dvipdfmx がリンクを作れない。
+
+## paper_review_view <論文のファイル> <書き出すファイル>
+
+論文のファイルから、開発用の版を作って、書き出す。どの文に、スキーマへのつながりが無いかを、人が見るためのもの。論文のファイルそのものには、印を入れない。検証には、使わない。
+
+- 要旨（`abstract`）と本文（`document`）の文の終わりに、上付きの通し番号を付ける。
+- 文の中に埋め込み（`\schema{…}`）が無い文を、暗い赤にする。埋め込みがある文は、黒のまま。
+- 文は、「。」で終わるもの。続いた行を、「。」の後ろで分ける（文が行をまたいでもよい）。「。」で終わらない残りには、印を付けない。
+- 図（`figure`）、表（`table`）、文献の一覧（`thebibliography`）の中は、そのままにする。題、節の見出し（`\section` など）、コメント、箇条書きの項目（`\item` で始まる行）も、そのままにする。
+- 印の定義（色、番号のカウンター、文を包む命令 `\backedsentence` と `\unbackedsentence`）は、要旨と本文のうち、先に始まるほうの前に入れる。色の指定は、dvipdfmx に合わせてある。
+- 黒は、文の一部がスキーマの行につながっている、ということしか示さない。文の言うことが、主張として証明されているかは、示さない。
 
 ## paper_check
 
@@ -78,5 +89,6 @@
 - `test_values_are_read_from_the_schema_with_the_line_they_come_from`、`test_verdicts_counts_and_lists_cover_the_claims_under_the_main_claim`: 埋め込みの中身と、元の行。
 - `test_an_unknown_name_stops_the_build`: 読めない名前。
 - `test_numbers_written_outside_the_embeddings_are_found`: 埋め込み以外の数。
+- `test_the_review_view_numbers_sentences_and_colors_the_ones_without_an_embedding`: 開発用の版。
 - `test_definitions_hold_the_text_and_the_link_for_each_used_name`: 定義のファイル。
 - `test_a_paper_built_from_the_schema_matches_it`、`test_changed_values_links_and_files_are_found`: 照合の結果。

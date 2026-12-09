@@ -16,6 +16,7 @@
 | `lean` | 宣言から、`Spec.lean` と `Specifications.lean` を書き出す | [declaration.md](declaration.md) |
 | `verify full\|sanity <主張の番号>` | その主張と、その下の主張について、変数の値を検証器に問い合わせ、Lean で claim ごとに判定し、結果を宣言のファイルに書く | [verifiers/lean_judge.md](verifiers/lean_judge.md) と、各検証器 |
 | `paper_values <論文のファイル> <書き出すファイル>` | 論文が使う埋め込みの定義を、今のスキーマから作る | [verifiers/paper.md](verifiers/paper.md) |
+| `paper_review_view <論文のファイル> <書き出すファイル>` | 論文から、開発用の版（文の番号と、埋め込みの無い文の色分け）を作る | [verifiers/paper.md](verifiers/paper.md) |
 
 - 実験の workflow（テンプレートの側）が `run` を動かし、`run-output/` を artifact（名前は `run-output`）として GitHub に上げる。
 - 検証の workflow が `verify` を動かす。検証器は、その artifact と、GitHub の記録から値を取る。
@@ -29,7 +30,7 @@ workflow は、テンプレート（実験リポジトリの `.github/workflows/
 |---|---|---|
 | `run_experiment.yml` | 履歴をすべて取って checkout する（宣言の commit を取り出すため）→ uv を入れる → `run <mode>` | artifact `run-output`（`run-output/`） |
 | `verify_claims.yml` | checkout → uv を入れる → elan で Lean を入れる（版は `formal/lean/lean-toolchain`）→ `lake exe cache get`（Mathlib のビルド済みのファイル）→ `verify <mode> <メインの主張の番号>` | artifact `verified-values`（`formal/claims.json`、`formal/lean/` の `Spec.lean`、`Specifications.lean`、`Values.lean`、`Theorems.lean`） |
-| `build_paper.yml`（論文を書く研究） | checkout → uv と TeX を入れる → `paper_values` → PDF をビルドする | artifact `paper`（論文のファイル、`values.tex`、PDF） |
+| `build_paper.yml`（論文を書く研究） | checkout → uv と TeX を入れる → `paper_values` → `paper_review_view` → 論文と、開発用の版の PDF をビルドする | artifact `paper`（論文のファイル、`values.tex`、PDF）、artifact `paper-review-view`（開発用の版のファイルと PDF） |
 | `verify_paper.yml`（論文を書く研究） | `verify_claims.yml` と同じ用意 → `verify <mode> <論文の主張の番号>` | artifact `verified-paper`（`verified-values` と同じファイル） |
 
 - 引用する研究と照合する研究では、`verify_claims.yml` が、この研究のリポジトリを履歴ごと取り出し、引用する研究のリポジトリを、履歴ごと `cited/<持ち主>/<名前>` に取り出す（[verifiers/cited.md](verifiers/cited.md)）。

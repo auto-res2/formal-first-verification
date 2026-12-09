@@ -1,5 +1,6 @@
 """論文の照合の確かめ。スキーマと論文は、小さな作り物。GitHub から読む部分は、差し替える。"""
 import json
+import re
 
 import pytest
 
@@ -92,6 +93,47 @@ The mean is \schema{value:meanError}. % 99 は、コメント
 def test_numbers_written_outside_the_embeddings_are_found():
     assert paper.written_numbers(SOURCE) == []
     assert paper.written_numbers(SOURCE.replace("である。", "である（全 137 問、0.5 以下、２回）。")) == ["137", "0.5", "２"]
+
+
+REVIEW_SOURCE = r"""\documentclass[twocolumn]{jarticle}
+\input{values}
+\title{\jtitle{題。}}
+\begin{abstract}
+要旨の文。
+\end{abstract}
+\begin{document}
+\maketitle
+\section{結果。}
+% コメントの文。
+平均は \schema{value:meanError} である。説明の文。行をまたぐ文は、
+ここで終わる。終わらない行
+\begin{table*}
+表の中の文。
+\end{table*}
+\begin{itemize}
+\item 項目の文。
+\end{itemize}
+\begin{thebibliography}{9}
+\bibitem{a} 文献の文。
+\end{thebibliography}
+\end{document}
+"""
+
+
+def test_the_review_view_numbers_sentences_and_colors_the_ones_without_an_embedding(tmp_path):
+    view = paper.review_view(REVIEW_SOURCE)
+    assert "\\unbackedsentence{要旨の文。}\n\\end{abstract}" in view
+    assert ("\\backedsentence{平均は \\schema{value:meanError} である。}\\unbackedsentence{説明の文。}"
+            "\\unbackedsentence{行をまたぐ文は、\nここで終わる。}終わらない行\n") in view
+    assert view.count("\\backedsentence{") == 1 and view.count("\\unbackedsentence{") == 3
+    # 印の定義は、要旨の前に、1 回だけ入る。印を外すと、元のファイルに戻る
+    assert view.count(paper.REVIEW_PREAMBLE) == 1 and view.index(paper.REVIEW_PREAMBLE) < view.index("\\begin{abstract}")
+    unmarked = re.sub(r"\\(?:un)?backedsentence\{(.*?。)\}", r"\1", view.replace(paper.REVIEW_PREAMBLE + "\n", ""), flags=re.S)
+    assert unmarked == REVIEW_SOURCE
+
+    (tmp_path / "main.tex").write_text(REVIEW_SOURCE, encoding="utf-8")
+    paper.write_review_view(str(tmp_path / "main.tex"), str(tmp_path / "review.tex"))
+    assert (tmp_path / "review.tex").read_text(encoding="utf-8") == view
 
 
 def test_definitions_hold_the_text_and_the_link_for_each_used_name():

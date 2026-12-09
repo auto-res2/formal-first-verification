@@ -7,6 +7,8 @@
                                                            その主張と、その下の主張について、変数の値を検証器から取り、Lean で判定し、結果を宣言のファイルに書く
   python -m formal_first_verification paper_values <論文のファイル> <書き出すファイル>
                                                            論文が使う埋め込みの定義を、今のスキーマから作る
+  python -m formal_first_verification paper_review_view <論文のファイル> <書き出すファイル>
+                                                           論文から、開発用の版（文の番号と、埋め込みの無い文の色分け）を作る
 """
 import json
 import os
@@ -77,4 +79,5 @@ def verify(mode: str, root: str) -> None:
 
 if __name__ == "__main__":
     command, arguments = sys.argv[1], sys.argv[2:]
-    {"run": run, "execute": execute, "lean": lean, "verify": verify, "paper_values": paper.write_values}[command](*arguments)
+    {"run": run, "execute": execute, "lean": lean, "verify": verify, "paper_values": paper.write_values,
+     "paper_review_view": paper.write_review_view}[command](*arguments)
