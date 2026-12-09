@@ -142,6 +142,23 @@ def test_the_sentences_are_shown_to_the_judge_with_their_propositions_and_values
     assert check["verdicts"]["TC2"] == {"verdict": "same", "reason": ""} and len(check["instructionSha256"]) == 64
 
 
+def test_the_sentences_are_asked_in_groups_short_enough_for_the_judge(monkeypatch):
+    record = judged_schema()
+    targets = [{"id": f"T{n}", "content_proposition": "check.count = 3", "sentence": "数は 3 個である。"} for n in range(3)]
+    asked = []
+
+    def answer(model, instruction, question):
+        asked.append(question)
+        names = [target["id"] for target in targets if f"Target claim {target['id']} " in question]
+        return json.dumps({name: {"verdict": "same", "reason": ""} for name in names})
+
+    monkeypatch.setattr(target_claims.llm_judge, "_answer", answer)
+    one = len(target_claims.sentence_question(record, json.dumps(record), targets[:1], {}))
+    monkeypatch.setattr(target_claims, "SENTENCE_QUESTION_LENGTH", one + 10)
+    check = target_claims.check_sentences(record, json.dumps(record), targets, {}, "rikyu/model")
+    assert len(asked) == 3 and len(check["responses"]) == 3 and set(check["verdicts"]) == {"T0", "T1", "T2"}
+
+
 def test_the_paper_has_true_and_unverifiable_sentences_and_the_review_view_links_them_to_their_trees():
     record = judged_schema()
     true, false, same = ({"status": "verified", "verdict": "真", "axioms": []}, {"status": "verified", "verdict": "偽", "axioms": []},

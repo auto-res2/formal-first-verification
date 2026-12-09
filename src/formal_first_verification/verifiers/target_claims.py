@@ -40,6 +40,7 @@ Each verdict is "same", "different", or "inconclusive".
 - inconclusive: what is shown is not enough to decide. The reason says what is missing."""
 # 文の中の TeX の逃がし。LLM には、元の字で見せる
 UNESCAPED = re.compile(r"\\([_%&#$])")
+SENTENCE_QUESTION_LENGTH = 40000
 # pLaTeX で組めない字
 PLATEX_REPLACEMENTS = {"⁻": "^-", "⁹": "9"}
 # 文の条件の値の型。2 段目で、ターゲット主張の式に足す
@@ -233,11 +234,21 @@ def sentence_question(record: dict, schema_text: str, targets: list[dict], all_t
 
 
 def check_sentences(record: dict, schema_text: str, targets: list[dict], all_targets: dict, model: str) -> dict:
-    """文の照合。ターゲット主張ごとの判定と理由（verdicts）と、LLM の名前、指示の文のハッシュ値、返答そのもの。"""
-    answer = llm_judge._answer(model, SENTENCE_INSTRUCTION, sentence_question(record, schema_text, targets, all_targets))
-    judgement = llm_judge.read_answer(answer, tuple(target["id"] for target in targets))
-    return {"model": model, "instructionSha256": hashlib.sha256(SENTENCE_INSTRUCTION.encode()).hexdigest(), "response": answer,
-            "verdicts": {viewpoint["name"]: {"verdict": viewpoint["verdict"], "reason": viewpoint["reason"]} for viewpoint in judgement["viewpoints"]}}
+    """文の照合。ターゲット主張ごとの判定と理由（verdicts）と、LLM の名前、指示の文のハッシュ値、返答そのもの（組ごと）。
+
+    問いが長いと、LLM が時間内に答えないので、問いが SENTENCE_QUESTION_LENGTH 字までになるよう、ターゲット主張を組に分けて聞く。"""
+    groups = [[]]
+    for target in targets:
+        if groups[-1] and len(sentence_question(record, schema_text, groups[-1] + [target], all_targets)) > SENTENCE_QUESTION_LENGTH:
+            groups.append([])
+        groups[-1].append(target)
+    verdicts, responses = {}, []
+    for group in groups:
+        answer = llm_judge._answer(model, SENTENCE_INSTRUCTION, sentence_question(record, schema_text, group, all_targets))
+        responses.append(answer)
+        judgement = llm_judge.read_answer(answer, tuple(target["id"] for target in group))
+        verdicts |= {viewpoint["name"]: {"verdict": viewpoint["verdict"], "reason": viewpoint["reason"]} for viewpoint in judgement["viewpoints"]}
+    return {"model": model, "instructionSha256": hashlib.sha256(SENTENCE_INSTRUCTION.encode()).hexdigest(), "responses": responses, "verdicts": verdicts}
 
 
 def in_paper(target: dict) -> bool:

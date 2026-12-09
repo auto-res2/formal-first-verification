@@ -143,7 +143,7 @@ def verify_target_claims() -> None:
     if "sentence_check_model" in stored and checked:
         try:
             check = target_claims.check_sentences(previous, schema_text, checked, by_id, stored["sentence_check_model"])
-            stored["sentence_check"] = {key: check[key] for key in ("model", "instructionSha256", "response")}
+            stored["sentence_check"] = {key: check[key] for key in ("model", "instructionSha256", "responses")}
             for target in checked:
                 target["sentence_check"] = check["verdicts"][target["id"]]
         except Exception as error:  # 文の照合が取れなくても、1 段目の判定は書く
