@@ -34,16 +34,18 @@ workflow は、テンプレート（実験リポジトリの `.github/workflows/
 
 - 引用する研究と照合する研究では、`verify_claims.yml` が、この研究のリポジトリを履歴ごと取り出し、引用する研究のリポジトリを、履歴ごと `cited/<持ち主>/<名前>` に取り出す（[verifiers/cited.md](verifiers/cited.md)）。
 
-- 命令は、どちらも、検証機構を commit で指して動かす。
+- 命令は、どれも、検証機構を commit で指して動かす。commit は、実験リポジトリの `formal/verification_mechanism.txt` の 1 行にだけ書く。hook も、同じファイルから読む。
 
-  ```yaml
-  env:
-    VERIFICATION: git+https://github.com/auto-res2/formal-first-verification@<commit>
-  steps:
-    - run: uv run --no-project --python 3.13 --with "$VERIFICATION" python -m formal_first_verification verify ${{ inputs.mode }}
+  ```text
+  formal-first-verification @ git+https://github.com/auto-res2/formal-first-verification@<commit>
   ```
 
-  - 検証機構に足した検証器は、テンプレートのこの commit を上げるまで、実験では使われない。
+  ```yaml
+  steps:
+    - run: uv run --no-project --python 3.13 --with-requirements formal/verification_mechanism.txt python -m formal_first_verification verify ${{ inputs.mode }} <メインの主張の番号>
+  ```
+
+  - 検証機構に足した検証器は、実験リポジトリのこの commit を上げるまで、実験では使われない。
 - `verify_claims` に入るのは、Lean と、検証のパッケージだけ。実験のライブラリは入らない。
 - 実験コードを読む検証器（型の検証、値の範囲の検証、構成の検証、振る舞いの検証）は、`verify_claims` の中で、宣言の commit のファイルを GitHub から読み、構文木にする。実験コードは実行しない。
 - agent のログは、実験とは別に、hook が GitHub のブランチ `agent-log` に足す（[observation/agent_log_hook.md](observation/agent_log_hook.md)）。
