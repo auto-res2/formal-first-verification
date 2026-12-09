@@ -35,7 +35,7 @@ uv run --no-project --with "git+https://github.com/auto-res2/formal-first-verifi
 
 | もの | 置き場 |
 |---|---|
-| 宣言 | `formal/claims.json`。対象ごとの仕様 S（`specifications`）と、仕様が使う宣言（`specification_preamble`）を含む |
+| 宣言 | `formal/claims.json`。対象ごとの仕様 S（`specifications`）と、仕様が使う宣言（`specification_preamble`）を含む。これまでの研究で宣言を書き出した道具は、[declaration_generators/](declaration_generators/README.md) にある |
 | 実行の設定 | `formal/execution.json` |
 | Lean のプロジェクトの設定 | `formal/lean/`（`lakefile.toml`、`lean-toolchain`、`lake-manifest.json`） |
 | agent のログ | ブランチ `agent-log`。hook が、道具の呼び出しのたびに、生ログの増えた分と、ハッシュチェーンの値を足す |

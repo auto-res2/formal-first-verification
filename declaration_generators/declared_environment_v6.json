@@ -1,0 +1,12 @@
+{
+ "osName": "Ubuntu",
+ "osVersion": "24.04",
+ "kernelRelease": "7.0.0-1018-aws",
+ "cpuModel": "Intel(R) Xeon(R) 6975P-C",
+ "cpuArchitecture": "x86_64",
+ "physicalCoreCount": 2,
+ "logicalCpuCount": 4,
+ "memoryGibibytes": 16,
+ "gpuNames": [],
+ "nodeCount": 1
+}
