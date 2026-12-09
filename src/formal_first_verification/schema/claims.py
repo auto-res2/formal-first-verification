@@ -8,6 +8,8 @@ from pathlib import Path
 FORMAL = Path("formal")
 LEAN = FORMAL / "lean"
 SCHEMA = FORMAL / "claims.json"
+# ターゲット主張は、宣言のファイルとは別に置く。宣言のファイルに足すと、宣言のチェックサム（HARKing の条件）が変わる
+TARGET_CLAIMS = FORMAL / "target_claims.json"
 LITERAL = {
     "String": lambda value: json.dumps(value, ensure_ascii=False),
     "Bool": lambda value: str(bool(value)).lower(),

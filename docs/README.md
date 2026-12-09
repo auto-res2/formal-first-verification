@@ -17,7 +17,7 @@
 | `verify full\|sanity <主張の番号>` | その主張と、その下の主張について、変数の値を検証器に問い合わせ、Lean で claim ごとに判定し、結果を宣言のファイルに書く | [verifiers/lean_judge.md](verifiers/lean_judge.md) と、各検証器 |
 | `verify_target_claims` | ターゲット主張を、スキーマにある検証済みの値で、Lean に判定させ、結果をターゲット主張のファイルに書く | [target_claims.md](target_claims.md) |
 | `paper_values <論文のファイル> <書き出すファイル>` | 論文が使う埋め込みの定義を、今のスキーマから作る | [verifiers/paper.md](verifiers/paper.md) |
-| `paper_review_view <論文のファイル> <書き出すファイル>` | 論文から、開発用の版（文の番号と、埋め込みの無い文の色分け）を作る | [verifiers/paper.md](verifiers/paper.md) |
+| `paper_review_view <論文のファイル> <書き出すファイル>` | 論文から、開発用の版（文の番号と、真のターゲット主張に当たらない文の色分け）を作る | [verifiers/paper.md](verifiers/paper.md) |
 
 - 実験の workflow（テンプレートの側）が `run` を動かし、`run-output/` を artifact（名前は `run-output`）として GitHub に上げる。
 - 検証の workflow が `verify` を動かす。検証器は、その artifact と、GitHub の記録から値を取る。

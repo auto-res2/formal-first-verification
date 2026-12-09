@@ -10,6 +10,8 @@
 判定の種類は、true、judged（true のうち、LLM as a judge の行）、false、axiom、unverifiable、unverified、inconclusive、all。
 小数は、小数第 4 位に丸めて書く。
 
+ターゲット主張に当たる文は、\\target{ターゲット主張の番号}{文} と書く。論文では、文をそのまま出す。開発用の版で、文の色を決める。
+
 検証は、論文のビルドの workflow の run の artifact（論文のファイル、埋め込みの定義、PDF）を、その run の commit のスキーマと照らす。
 """
 import hashlib
@@ -20,13 +22,14 @@ from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
 
-from ..schema.claims import SCHEMA
+from ..schema.claims import SCHEMA, TARGET_CLAIMS
 from . import github
 
 BUILD_WORKFLOW, BUILD_ARTIFACT, VALUES_FILE = "build_paper.yml", "paper", "values.tex"
 VERIFICATION_WORKFLOW, VERIFICATION_ARTIFACT = "verify_claims.yml", "verified-values"
 MACRO = "schema"
 USE = re.compile(r"\\schema\{([^{}]+)\}")
+TARGET = re.compile(r"\\target\{(\w+)\}")
 DEFINED = re.compile(r"^\\expandafter\\def\\csname schema@(.+?)\\endcsname\{(.*)\}$", re.M)
 LINK = re.compile(r"(?:\\allowbreak )?\\mbox\{\\href\{([^{}]*)\}\{((?:\\.|\{\}|[^{}\\])*)\}\}")
 WORDS = {"true": "真", "false": "偽", "axiom": "公理", "unverifiable": "検証不能", "unverified": "値が取れない", "inconclusive": "決められない"}
@@ -169,7 +172,7 @@ def used_names(source: str) -> list[str]:
 
 def definitions(schema_text: str, source: str, address: str) -> str:
     """論文のファイルが使う埋め込みの、定義のファイルの中身。address は、スキーマのファイルの URL（行の番号を除く）。"""
-    lines = [f"\\providecommand{{\\{MACRO}}}[1]{{\\csname {MACRO}@#1\\endcsname}}"]
+    lines = [f"\\providecommand{{\\{MACRO}}}[1]{{\\csname {MACRO}@#1\\endcsname}}", "\\providecommand{\\target}[2]{#2}"]
     lines += [f"\\expandafter\\def\\csname {MACRO}@{name}\\endcsname{{{_body(schema_text, name, address)}}}" for name in used_names(source)]
     return "\n".join(lines) + "\n"
 
@@ -185,29 +188,36 @@ def write_values(source_path: str, output_path: str) -> None:
                                  encoding="utf-8")
 
 
-def _marked_sentences(text: str) -> str:
-    """続いた本文の行を、「。」の後ろで分け、「。」で終わるものを、文の命令で包む。埋め込みのある文は \\backedsentence、無い文は \\unbackedsentence。"""
+def _marked_sentences(text: str, verdicts: dict[str, str | None]) -> str:
+    """続いた本文の行を、「。」の後ろで分け、「。」で終わるものを、文の命令で包む。\\target の文は、「。}」の後ろで分ける。
+
+    ターゲット主張が真の文は \\backedsentence、ほかの文（偽、値が取れないなど、\\target の無い文）は \\unbackedsentence。"""
     marked = []
-    for piece in re.split(r"(?<=。)", text):
+    for piece in re.split(r"(?<=。)(?!\})|(?<=。\})", text):
         sentence = piece.strip()
-        if not sentence.endswith("。"):
+        if not re.search(r"。\}?$", sentence):
             marked.append(piece)
             continue
-        command = "backedsentence" if USE.search(_without_comments(sentence)) else "unbackedsentence"
+        target = TARGET.match(sentence)
+        if target and target.group(1) not in verdicts:
+            raise ValueError(f"ターゲット主張のファイルに、{target.group(1)} が無い")
+        command = "backedsentence" if target and verdicts[target.group(1)] == "真" else "unbackedsentence"
         lead, trail = piece[:len(piece) - len(piece.lstrip())], piece[len(piece.rstrip()):]
         marked.append(f"{lead}\\{command}{{{sentence}}}{trail}")
     return "".join(marked)
 
 
-def review_view(source: str) -> str:
-    """開発用の版。要旨と本文の文の終わりに、通し番号を付け、埋め込みの無い文を、暗い赤にする。論文のファイルそのものには、印を入れない。
+def review_view(source: str, verdicts: dict[str, str | None]) -> str:
+    """開発用の版。要旨と本文の文の終わりに、通し番号を付け、ターゲット主張が真の文のほかを、暗い赤にする。論文のファイルそのものには、印を入れない。
+
+    verdicts は、ターゲット主張の番号ごとの判定（真、偽。判定が無ければ None）。
 
     文は、「。」で終わるものだけ。図、表、文献の一覧の中、節の見出し、箇条書きの項目は、そのままにする。"""
     lines, text, regions, skipped, defined = [], [], 0, None, False
 
     def flush():
         if text:
-            lines.append(_marked_sentences("\n".join(text)))
+            lines.append(_marked_sentences("\n".join(text), verdicts))
             text.clear()
 
     for line in source.split("\n"):
@@ -235,8 +245,10 @@ def review_view(source: str) -> str:
 
 
 def write_review_view(source_path: str, output_path: str) -> None:
-    """命令 paper_review_view。論文のファイルから、開発用の版を作って、書く。"""
-    Path(output_path).write_text(review_view(Path(source_path).read_text(encoding="utf-8")), encoding="utf-8")
+    """命令 paper_review_view。論文のファイルと、ターゲット主張の判定（ファイルが無ければ、どの文も赤）から、開発用の版を作って、書く。"""
+    stored = json.loads(TARGET_CLAIMS.read_text(encoding="utf-8")) if TARGET_CLAIMS.exists() else {"target_claims": []}
+    verdicts = {target["id"]: target.get("result", {}).get("verdict") for target in stored["target_claims"]}
+    Path(output_path).write_text(review_view(Path(source_path).read_text(encoding="utf-8"), verdicts), encoding="utf-8")
 
 
 def _drop(text: str, start: int) -> int:
@@ -259,7 +271,8 @@ def written_numbers(source: str) -> list[str]:
     """論文の本文（著者の欄と文献の一覧を除く）に、埋め込み以外で書かれた数（半角と全角の数字の並び）。
 
     コメント、著者の欄（\\author、\\affiliate、\\jaddress）、文献の一覧（thebibliography）、引数が本文の文字でない命令の引数は、見ない。"""
-    text = _without_comments(source)
+    # \target の番号は、本文の数ではない
+    text = TARGET.sub("", _without_comments(source))
     text = re.sub(rf"\\begin\{{{EXCLUDED_ENVIRONMENT}\}}.*?\\end\{{{EXCLUDED_ENVIRONMENT}\}}", "", text, flags=re.S)
     kept, position = [], 0
     for command in re.finditer(r"\\(" + "|".join(EXCLUDED_COMMANDS + STRUCTURAL_COMMANDS) + r")(?![A-Za-z@])", text):

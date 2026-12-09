@@ -1,11 +1,7 @@
 """ターゲット主張。スキーマにある検証済みの値と、検証済みの主張に頼って言う主張。検証器には問い合わせない。"""
 import re
 
-from ..schema.claims import FORMAL
 from .lean_judge import _needed, _statement
-
-# 宣言のファイルとは別に置く。宣言のファイルに足すと、宣言のチェックサム（HARKing の条件）が変わる
-TARGET_CLAIMS = FORMAL / "target_claims.json"
 
 
 def with_target_claims(record: dict, targets: list[dict]) -> dict:

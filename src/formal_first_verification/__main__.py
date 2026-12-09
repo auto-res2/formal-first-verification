@@ -10,7 +10,7 @@
   python -m formal_first_verification paper_values <論文のファイル> <書き出すファイル>
                                                            論文が使う埋め込みの定義を、今のスキーマから作る
   python -m formal_first_verification paper_review_view <論文のファイル> <書き出すファイル>
-                                                           論文から、開発用の版（文の番号と、埋め込みの無い文の色分け）を作る
+                                                           論文から、開発用の版（文の番号と、真のターゲット主張に当たらない文の色分け）を作る
 """
 import json
 import os
@@ -87,7 +87,7 @@ def verify(mode: str, root: str) -> None:
 def verify_target_claims() -> None:
     """ターゲット主張を、スキーマにある検証済みの値で、Lean に判定させ、命題と結果をターゲット主張のファイルに書く。検証器には問い合わせない。"""
     previous = json.loads(SCHEMA.read_text(encoding="utf-8"))
-    stored = json.loads(target_claims.TARGET_CLAIMS.read_text(encoding="utf-8"))
+    stored = json.loads(claims.TARGET_CLAIMS.read_text(encoding="utf-8"))
     record = target_claims.with_target_claims(claims.load_schema(), stored["target_claims"])
     for name, variable in previous["variables"].items():
         if "verified" in variable:
@@ -106,7 +106,7 @@ def verify_target_claims() -> None:
         target["proposition"], target["result"] = propositions[target["id"]], judged[target["id"]]
         print(f"{target['id']}: {target['result']['status']} {target['result'].get('verdict', '')}"
               + (f"（{target['result']['reason']}）" if "reason" in target["result"] else ""))
-    target_claims.TARGET_CLAIMS.write_text(json.dumps(stored, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    claims.TARGET_CLAIMS.write_text(json.dumps(stored, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     if any(target["result"]["status"] == "unverified" for target in stored["target_claims"]):
         sys.exit(1)
 

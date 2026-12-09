@@ -93,6 +93,8 @@ The mean is \schema{value:meanError}. % 99 は、コメント
 def test_numbers_written_outside_the_embeddings_are_found():
     assert paper.written_numbers(SOURCE) == []
     assert paper.written_numbers(SOURCE.replace("である。", "である（全 137 問、0.5 以下、２回）。")) == ["137", "0.5", "２"]
+    # \target の番号は数えない。文の中の数は数える
+    assert paper.written_numbers(SOURCE.replace("上限は", "\\target{T01}{全 137 問。}上限は")) == ["137"]
 
 
 REVIEW_SOURCE = r"""\documentclass[twocolumn]{jarticle}
@@ -105,7 +107,8 @@ REVIEW_SOURCE = r"""\documentclass[twocolumn]{jarticle}
 \maketitle
 \section{結果。}
 % コメントの文。
-平均は \schema{value:meanError} である。説明の文。行をまたぐ文は、
+平均は \schema{value:meanError} である。説明の文。\target{T01}{真の文、
+\schema{value:meanError}。}\target{T02}{値が取れない文。}行をまたぐ文は、
 ここで終わる。終わらない行
 \begin{table*}
 表の中の文。
@@ -120,19 +123,30 @@ REVIEW_SOURCE = r"""\documentclass[twocolumn]{jarticle}
 """
 
 
-def test_the_review_view_numbers_sentences_and_colors_the_ones_without_an_embedding(tmp_path):
-    view = paper.review_view(REVIEW_SOURCE)
+def test_the_review_view_numbers_sentences_and_colors_the_ones_not_backed_by_a_true_target_claim(tmp_path, monkeypatch):
+    verdicts = {"T01": "真", "T02": None}
+    view = paper.review_view(REVIEW_SOURCE, verdicts)
     assert "\\unbackedsentence{要旨の文。}\n\\end{abstract}" in view
-    assert ("\\backedsentence{平均は \\schema{value:meanError} である。}\\unbackedsentence{説明の文。}"
+    # 埋め込みがあっても、ターゲット主張の無い文は赤
+    assert ("\\unbackedsentence{平均は \\schema{value:meanError} である。}\\unbackedsentence{説明の文。}"
+            "\\backedsentence{\\target{T01}{真の文、\n\\schema{value:meanError}。}}\\unbackedsentence{\\target{T02}{値が取れない文。}}"
             "\\unbackedsentence{行をまたぐ文は、\nここで終わる。}終わらない行\n") in view
-    assert view.count("\\backedsentence{") == 1 and view.count("\\unbackedsentence{") == 3
+    assert view.count("\\backedsentence{") == 1 and view.count("\\unbackedsentence{") == 5
     # 印の定義は、要旨の前に、1 回だけ入る。印を外すと、元のファイルに戻る
     assert view.count(paper.REVIEW_PREAMBLE) == 1 and view.index(paper.REVIEW_PREAMBLE) < view.index("\\begin{abstract}")
-    unmarked = re.sub(r"\\(?:un)?backedsentence\{(.*?。)\}", r"\1", view.replace(paper.REVIEW_PREAMBLE + "\n", ""), flags=re.S)
+    unmarked = re.sub(r"\\(?:un)?backedsentence\{(.*?。\}?)\}", r"\1", view.replace(paper.REVIEW_PREAMBLE + "\n", ""), flags=re.S)
     assert unmarked == REVIEW_SOURCE
 
+    # 番号が、ターゲット主張のファイルに無ければ、止める
+    with pytest.raises(ValueError):
+        paper.review_view(REVIEW_SOURCE, {"T01": "真"})
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "formal").mkdir()
+    (tmp_path / "formal" / "target_claims.json").write_text(json.dumps({"target_claims": [
+        {"id": "T01", "result": {"status": "verified", "verdict": "真"}}, {"id": "T02", "result": {"status": "unverified"}}]}), encoding="utf-8")
     (tmp_path / "main.tex").write_text(REVIEW_SOURCE, encoding="utf-8")
-    paper.write_review_view(str(tmp_path / "main.tex"), str(tmp_path / "review.tex"))
+    paper.write_review_view("main.tex", "review.tex")
     assert (tmp_path / "review.tex").read_text(encoding="utf-8") == view
 
 
@@ -149,6 +163,7 @@ def test_definitions_hold_the_text_and_the_link_for_each_used_name():
     linked = paper._linked("a><b c", "T")
     assert linked == "\\mbox{\\href{T}{a\\textgreater{}}}\\allowbreak \\mbox{\\href{T}{\\textless{}b}} \\mbox{\\href{T}{c}}"
     assert paper._parts(linked) == ("a\\textgreater{}\\textless{}b c", "T T T")
+    assert "\\providecommand{\\target}[2]{#2}" in defined.split("\n")
     assert paper.filled(SOURCE, defined).count("\\schema{") == 0 and "判定は、値が取れない、である" in paper.filled(SOURCE, defined)
 
 
