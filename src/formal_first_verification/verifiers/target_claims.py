@@ -309,39 +309,61 @@ def _tree(claims: dict, target: dict, targets: dict) -> list[str]:
             + [row for premise in _premises(target, targets) for row in walk(premise, 1)])
 
 
+def _outline(stored: dict) -> list[str]:
+    """論文の並びの、ターゲット主張の番号。要旨、節の順。"""
+    return stored["paper"].get("abstract", []) + [identifier for section in stored["paper"]["sections"] for identifier in section["targets"]]
+
+
 def paper_sources(record: dict, stored: dict) -> tuple[str, str]:
     """論文と、開発用の版の、LaTeX。論文には、論文に出すターゲット主張の文を、並びの順に置く（真の文と、検証不能の文）。
 
+    要旨（abstract）の並びがあれば、要旨にも、同じ形で文を置く。参考文献（references）は、並びの順に置く（LaTeX。値は埋め込み）。
     開発用の版では、文の終わりに番号を付ける。真の文は、番号から証明のツリー（付録）に飛ぶ。検証不能の文は、暗い赤にして、理由を付ける。
     論文に出さなかったターゲット主張は、付録の最後に、理由と並べる。"""
     targets, claims = {target["id"]: target for target in stored["target_claims"]}, {claim["id"]: claim for claim in record["claims"]}
     head = ["\\documentclass[twocolumn]{jarticle}", "\\usepackage{jsaiac}", "\\usepackage[dvipdfmx,hidelinks]{hyperref}", "\\input{values}",
             f"\\title{{\\jtitle{{{_tex(stored['paper']['title'])}}}}}", "\\author{}", "\\affiliate{}"]
     review_head = head[:3] + ["\\usepackage[dvipdfmx]{color}", "\\definecolor{unbackedsentence}{rgb}{0.54,0.01,0.01}"] + head[3:]
-    main, review, trees, number = [], [], [], 0
-    for section in stored["paper"]["sections"]:
-        shown = [identifier for identifier in section["targets"] if in_paper(targets[identifier])]
-        if not shown:
-            continue
-        main += [f"\\section{{{_tex(section['heading'])}}}"] + [targets[identifier]["sentence"] for identifier in shown]
-        review.append(f"\\section{{{_tex(section['heading'])}}}")
-        for identifier in shown:
+    trees, number = [], 0
+
+    def sentences(identifiers: list[str]) -> tuple[list[str], list[str]]:
+        nonlocal number
+        main_part, review_part = [], []
+        for identifier in [identifier for identifier in identifiers if in_paper(targets[identifier])]:
             number += 1
             target = targets[identifier]
+            main_part.append(target["sentence"])
             if "unverifiable" in target:
-                review.append(f"\\textcolor{{unbackedsentence}}{{{target['sentence']}\\textsuperscript{{{number}}}"
-                              f"（{identifier}。検証不能: {_tex(target['unverifiable'])}）}}")
-            else:
-                review.append(f"{target['sentence']}\\textsuperscript{{\\hyperlink{{tree-{identifier}}}{{{number}}}}}")
-                trees += [f"\\hypertarget{{tree-{identifier}}}{{}}\\subsection*{{文 {number}（{identifier}）}}"] + _tree(claims, target, targets)
-    outline = {identifier for section in stored["paper"]["sections"] for identifier in section["targets"]}
+                review_part.append(f"\\textcolor{{unbackedsentence}}{{{target['sentence']}\\textsuperscript{{{number}}}"
+                                   f"（{identifier}。検証不能: {_tex(target['unverifiable'])}）}}")
+                continue
+            review_part.append(f"{target['sentence']}\\textsuperscript{{\\hyperlink{{tree-{identifier}}}{{{number}}}}}")
+            # 要旨と本文の両方に出る文は、ツリーを 1 つだけ置く
+            if f"\\hypertarget{{tree-{identifier}}}{{}}" not in "".join(trees):
+                trees.extend([f"\\hypertarget{{tree-{identifier}}}{{}}\\subsection*{{文 {number}（{identifier}）}}"] + _tree(claims, target, targets))
+        return main_part, review_part
+
+    abstract = sentences(stored["paper"].get("abstract", []))
+    main, review = [], []
+    for section in stored["paper"]["sections"]:
+        main_part, review_part = sentences(section["targets"])
+        if main_part:
+            main += [f"\\section{{{_tex(section['heading'])}}}"] + main_part
+            review += [f"\\section{{{_tex(section['heading'])}}}"] + review_part
+    references = stored["paper"].get("references", [])
+    bibliography = (["", "\\begin{thebibliography}{9}"] + [f"\\bibitem{{r{n}}} {text}" for n, text in enumerate(references, 1)]
+                    + ["\\end{thebibliography}"]) if references else []
+    outline = set(_outline(stored))
     excluded = [target for target in stored["target_claims"] if not (target["id"] in outline and in_paper(target))]
-    document = lambda preamble, body: "\n".join(preamble + ["\\begin{document}", "\\maketitle", ""] + body + ["", "\\end{document}", ""])
+    # 要旨は、jsaiac.sty が \\maketitle の前に箱に組む
+    document = lambda preamble, summary, body: "\n".join(
+        preamble + ["\\begin{document}"] + (["\\begin{abstract}"] + summary + ["\\end{abstract}"] if summary else [])
+        + ["\\maketitle", ""] + body + ["", "\\end{document}", ""])
     appendix = ["", "\\clearpage", "\\onecolumn", "{\\footnotesize"]
     appendix += ["\\section*{証明のツリー}"] + trees if trees else []
     appendix += ["\\section*{論文に出さなかったターゲット主張}"] + [
         f"\\par\\noindent {target['id']}: {_tex(_excluded_because(target) if target['id'] in outline else '論文の並びに無い')}" for target in excluded] if excluded else []
-    return document(head, main), document(review_head, review + appendix + ["\\par}"])
+    return document(head, abstract[0], main + bibliography), document(review_head, abstract[1], review + bibliography + appendix + ["\\par}"])
 
 
 def write_paper(main_path: str, review_path: str) -> None:
@@ -404,7 +426,7 @@ def paper_check(repository: str) -> dict:
     verified_text = verified.read(next(name for name in verified.namelist() if name.endswith(TARGET_CLAIMS.name))).decode()
     targets = stored["target_claims"]
     by_id, (judged, false) = {target["id"]: target for target in targets}, judged_history(commit)
-    shown = [by_id[identifier] for section in stored["paper"]["sections"] for identifier in section["targets"] if in_paper(by_id[identifier])]
+    shown = [by_id[identifier] for identifier in _outline(stored) if in_paper(by_id[identifier])]
     shown_contents = {_content(target, by_id) for target in shown if "unverifiable" not in target}
     activities = [activity for page in json.loads(github._gh("api", "--paginate", "--slurp", f"repos/{repository}/activity?ref={github.BRANCH}&per_page=100"))
                   for activity in page]

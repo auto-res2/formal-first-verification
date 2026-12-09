@@ -213,3 +213,16 @@ def test_the_history_gives_every_target_claim_that_was_judged_and_every_one_whos
         git("add", ".")
         git("commit", "-q", "-m", "x")
     assert target_claims.judged_history("HEAD") == ({"T1", "T2"}, {"T1"})
+
+
+def test_the_abstract_repeats_sentences_with_one_tree_and_the_references_follow_the_body():
+    record = judged_schema()
+    true, same = {"status": "verified", "verdict": "真", "axioms": []}, {"verdict": "same", "reason": ""}
+    stored = {"paper": {"title": "題", "abstract": ["T1"], "sections": [{"heading": "設定", "targets": ["T1"]}], "references": ["文献 A"]},
+              "target_claims": [{"id": "T1", "premises": ["C1"], "content_proposition": "check.count = 3", "sentence": "数は 3 個である。",
+                                 "content_result": true, "result": true, "sentence_check": same,
+                                 "sentence_condition": {"writtenNumbers": ["3"], "propositionNumbers": ["3"], "fidelity": "same"}}]}
+    main, review = target_claims.paper_sources(record, stored)
+    assert ("\\begin{document}\n\\begin{abstract}\n数は 3 個である。\n\\end{abstract}\n\\maketitle\n\n\\section{設定}\n数は 3 個である。\n\n"
+            "\\begin{thebibliography}{9}\n\\bibitem{r1} 文献 A\n\\end{thebibliography}") in main
+    assert "\\hyperlink{tree-T1}{1}" in review and "\\hyperlink{tree-T1}{2}" in review and review.count("\\hypertarget{tree-T1}") == 1
