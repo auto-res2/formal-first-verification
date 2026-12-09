@@ -64,6 +64,15 @@ def _statement(claim: dict) -> str:
     return " ".join([claim["id"]] + [given.get(argument["name"], argument["name"]) for argument in claim["arguments"]])
 
 
+def _missing(record: dict, claim: dict, available: set[str]) -> list[str]:
+    """claim が使う値のうち、無いもの。変数の順。"""
+    return [name for name in record["variables"] if name in _needed(claim) - available]
+
+
+def _binders(record: dict, names: list[str]) -> str:
+    return " ".join(f"({name} : {record['variables'][name]['type']})" for name in names)
+
+
 def _proof(record: dict, claim: dict) -> str:
     return f"{claim['id']}_axiom" if claim["kind"] == "axiom" or _unanswered(record, claim) else f"{claim['id']}_holds"
 
@@ -99,7 +108,19 @@ def candidates(record: dict, available: set[str]) -> list[str]:
     axioms, leaves, derived = [], [], {}
     for claim in record["claims"]:
         name, statement = claim["id"], _statement(claim)
-        if not _needed(claim) <= available:
+        missing = _missing(record, claim, available)
+        # 値の無い導く claim も、値のある部分（前提か、値の比較）が偽なら、偽（A かつ B は、B が偽なら偽）。無い値は ∀ で受ける
+        if missing and claim["kind"] == "derived":
+            premises, compared = claim["premises"], claim.get("comparison", False)
+            count = len(premises) + compared
+            part = lambda n: "h" + ".2" * n + (".1" if n < count - 1 else "")
+            refutations = [f"| exact (proved% {i}_fails) {' '.join(_missing(record, claims[i], available) + [part(n)])}" for n, i in enumerate(premises)]
+            if compared:
+                refutations.append(f"| exact absurd {part(count - 1)} (by decide +kernel)")
+            derived[name] = [f"theorem {name}_fails : ∀ {_binders(record, missing)}, ¬ ({statement}) := fun {' '.join(missing)} h => by first "
+                             + " ".join(refutations), f"#print axioms {name}_fails"]
+            continue
+        if missing:
             continue
         # LLM が決められなかった行は、真の定理も、偽の定理も書かない。その行に頼る claim は、ほかの前提が偽のときだけ、偽になる
         if _llm_could_not_decide(record, claim):
@@ -114,7 +135,7 @@ def candidates(record: dict, available: set[str]) -> list[str]:
             count = len(premises) + compared
             part = lambda n: "h" + ".2" * n + (".1" if n < count - 1 else "")
             proofs = [_proof(record, claims[i]) for i in premises] + ["by decide +kernel"] * compared
-            refutations = [f"| exact (proved% {i}_fails) {part(n)}" for n, i in enumerate(premises)]
+            refutations = [f"| exact (proved% {i}_fails) {' '.join(_missing(record, claims[i], available) + [part(n)])}" for n, i in enumerate(premises)]
             if compared:
                 refutations.append(f"| exact absurd {part(count - 1)} (by decide +kernel)")
             derived[name] = [f"theorem {name}_holds : {statement} := " + (proofs[0] if count == 1 else "⟨" + ", ".join(proofs) + "⟩"),
@@ -174,7 +195,10 @@ def judge(record: dict, axioms: dict, errors: dict[str, str], lean_errors: dict[
     for claim in record["claims"]:
         name = claim["id"]
         lacking = sorted(_needed(claim) & set(errors))
-        if lacking:
+        if lacking and (used := passed(f"{name}_fails")) is not None:
+            results[name] = {"status": "verified", "verdict": "偽", "axioms": sorted(set(used) - set(record["axioms"]) - value_axioms),
+                             "lacking": "値が取れない: " + "、".join(f"{n}（{errors[n]}）" for n in lacking)}
+        elif lacking:
             results[name] = {"status": "unverified", "reason": "値が取れない: " + "、".join(f"{n}（{errors[n]}）" for n in lacking)}
         elif _unanswered(record, claim):
             results[name] = {"status": "unverifiable", "axiom_kind": "unverifiable",
@@ -228,6 +252,7 @@ def write_theorems(record: dict, results: dict, available: set[str]) -> None:
     main = record["main_claim"]
     if "verdict" in results.get(main, {}):
         holds = results[main]["verdict"] == "真"
-        statement = _statement(claims[main])
-        lines.append(f"theorem main_claim : {statement if holds else f'¬ ({statement})'} := {main}_{'holds' if holds else 'fails'}")
+        statement, missing = _statement(claims[main]), _missing(record, claims[main], available)
+        claimed = statement if holds else (f"∀ {_binders(record, missing)}, ¬ ({statement})" if missing else f"¬ ({statement})")
+        lines.append(f"theorem main_claim : {claimed} := {main}_{'holds' if holds else 'fails'}")
     (LEAN / "Theorems.lean").write_text("\n".join(lines) + "\n", encoding="utf-8")

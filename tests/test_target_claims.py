@@ -121,12 +121,13 @@ def test_the_sentences_are_shown_to_the_judge_with_their_propositions_and_values
     record = judged_schema()
     targets = [{"id": "T1", "content_proposition": "check.count = 3", "sentence": "数は \\schema{value:check.count} 個で、x\\_1 である。"},
                {"id": "TC1", "premises": ["C1"], "sentence": "数は、宣言のとおりだった。"},
-               {"id": "TC2", "unverifiable": "C2 は 値が取れない（log）", "sentence": "ログは確かめられない。"}]
+               {"id": "TC2", "unverifiable": "C2 は 値が取れない（log）", "sentence": "ログは確かめられない。"},
+               {"id": "TC3", "covers": "C1", "unverifiable": "C1 は 値が取れない（log）", "sentence": "数は、事前に決めたとおりだった。"}]
     asked = {}
 
     def answer(model, instruction, question):
         asked.update(model=model, question=question)
-        return '{"T1": {"verdict": "same", "reason": ""}, "TC1": {"verdict": "same", "reason": ""}, "TC2": {"verdict": "same", "reason": ""}}'
+        return json.dumps({name: {"verdict": "same", "reason": ""} for name in ("T1", "TC1", "TC2", "TC3")})
 
     monkeypatch.setattr(target_claims.llm_judge, "_answer", answer)
     check = target_claims.check_sentences(record, json.dumps(record, ensure_ascii=False, indent=2), targets,
@@ -140,6 +141,9 @@ def test_the_sentences_are_shown_to_the_judge_with_their_propositions_and_values
     assert "abbrev C1 (check : Check)" in shown and "abbrev R1 (declared" in shown and "Declaration C1 (Lean 4):\ndef C1.value" in shown
     assert "Target claim TC2 (unverifiable: C2 は 値が取れない（log）)\nSentence: ログは確かめられない。" in question
     assert check["verdicts"]["TC2"] == {"verdict": "same", "reason": ""} and len(check["instructionSha256"]) == 64
+    # 宣言した主張ごとの検証不能のものは、覆う主張の式を直した文として照らす
+    covered = question[question.index("Target claim TC3"):]
+    assert covered.startswith("Target claim TC3 (translation)") and "abbrev C1 (check : Check)" in covered and "Declaration C1" in covered
 
 
 def test_the_sentences_are_asked_in_groups_short_enough_for_the_judge(monkeypatch):

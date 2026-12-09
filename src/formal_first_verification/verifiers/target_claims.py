@@ -199,13 +199,13 @@ def _filled(schema_text: str, sentence: str) -> str:
 
 
 def _shown(record: dict, target: dict, targets: dict) -> str:
-    """LLM に見せる式。内容の式があれば、それ。無ければ、頼る主張の命題と、その下の行の命題。"""
-    content = _content(target, targets)
+    """LLM に見せる式。内容の式があれば、それ。無ければ、頼る主張（検証不能のものは、覆う主張）の命題と、その下の行の命題。"""
+    content = _content(target, targets) if "unverifiable" not in target else None
     if content:
         return content
     claims = {claim["id"]: claim for claim in record["claims"]}
     parts = []
-    for premise in _premises(target, targets):
+    for premise in [target["covers"]] if "unverifiable" in target else _premises(target, targets):
         parts += [claims[premise].get("definitions"), claims[premise]["proposition"]]
         parts += [claims[row]["proposition"] for row in claims[premise].get("premises", []) if claims[row]["kind"] != "derived"]
     return "\n".join(filter(None, parts))
@@ -220,11 +220,13 @@ def sentence_question(record: dict, schema_text: str, targets: list[dict], all_t
     parts = ["Common definitions (Lean 4):\n\n" + record["preamble"]]
     for target in targets:
         sentence = f"Sentence: {_filled(schema_text, target['sentence'])}"
-        if "unverifiable" in target:
+        # 宣言した主張ごとの検証不能のものは、覆う主張の式を直した文（論文では赤）
+        if "unverifiable" in target and "covers" not in target:
             parts.append("\n".join([f"Target claim {target['id']} (unverifiable: {target['unverifiable']})", sentence]))
             continue
         shown = _shown(record, target, all_targets)
-        used = [name for name in record["variables"] if re.search(rf"(?<![\w.]){re.escape(name)}(?!\w)", _content(target, all_targets) or "")]
+        content = _content(target, all_targets) if "unverifiable" not in target else None
+        used = [name for name in record["variables"] if re.search(rf"(?<![\w.]){re.escape(name)}(?!\w)", content or "")]
         rows = [claims[name] for name in re.findall(r"^abbrev (\w+)", shown, re.M) if name in claims]
         referred = sorted(set(re.findall(r"(?<![\w.])([A-Z]\d\d)\.value\b", shown))
                           | {value.split(".")[0] for row in rows for value in row.get("declared", {}).values()})
@@ -377,7 +379,8 @@ def paper_check(repository: str) -> dict:
     targetClaimsMatchVerificationOutput は、その commit のターゲット主張のファイルが、ターゲット主張の判定の、最新の run の出力と同じか。
     埋め込みの値とリンクのチェックサムは、論文の照合（paper.paper_check）と同じ作り方。
     declaredClaims は宣言した主張、coveredClaims は論文に出すターゲット主張が覆う主張。judgedTargets は git の履歴で一度でも判定の付いた
-    ターゲット主張、currentTargets は今のもの。falseTargets は git の履歴で一度でも内容（1 段目）が偽だったもの、negatedTargets は論文に否定が書かれたもの。
+    ターゲット主張、currentTargets は今のもの。falseTargets は git の履歴で一度でも内容（1 段目）が偽だったもの、
+    negatedTargets は、論文に出す文の内容の式が、その内容の式の否定 ¬ (…) であるもの。
     mainRewriteCount は、main の書き換え（force push）と削除の数（GitHub の操作の記録）。履歴を書き換えると、判定の履歴を消せるため。"""
     build = _latest_run(repository, BUILD_WORKFLOW, lambda run: run["conclusion"] == "success", "成功した、ターゲット主張の論文のビルドの run が無い")
     archive = github._artifact(repository, build["id"], BUILD_ARTIFACT)
@@ -402,6 +405,7 @@ def paper_check(repository: str) -> dict:
     targets = stored["target_claims"]
     by_id, (judged, false) = {target["id"]: target for target in targets}, judged_history(commit)
     shown = [by_id[identifier] for section in stored["paper"]["sections"] for identifier in section["targets"] if in_paper(by_id[identifier])]
+    shown_contents = {_content(target, by_id) for target in shown if "unverifiable" not in target}
     activities = [activity for page in json.loads(github._gh("api", "--paginate", "--slurp", f"repos/{repository}/activity?ref={github.BRANCH}&per_page=100"))
                   for activity in page]
     texts = {"embeddedValues": [(name, built_parts[name][0]) for name in names], "schemaValues": [(name, expected[name][0]) for name in names],
@@ -415,7 +419,8 @@ def paper_check(repository: str) -> dict:
             "declaredClaims": [claim["id"] for claim in record["claims"] if DECLARED.fullmatch(claim["id"])],
             "coveredClaims": sorted({target["covers"] for target in shown if "covers" in target}),
             "judgedTargets": sorted(judged), "currentTargets": [target["id"] for target in targets], "falseTargets": sorted(false),
-            "negatedTargets": sorted({target["negates"] for target in shown if "negates" in target}),
+            "negatedTargets": sorted(target["id"] for target in targets if "unverifiable" not in target and _content(target, by_id)
+                                     and f"¬ ({_content(target, by_id)})" in shown_contents),
             "mainRewriteCount": agent_log.rewrite_count(activities)}
 
 

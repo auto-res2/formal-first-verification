@@ -20,12 +20,12 @@
    - LLM as a judge の変数で、LLM が答えなかったもの（時間切れなど）は、`verified` に `unanswered`（理由）、`mode`、`verify_run` を書く。値は無い。
    - 取れた値は、宣言のファイルの `variables.<名前>.verified` に書く（`value`、`mode`、`verify_run` = `GITHUB_RUN_ID`）。
 3. `Values.lean` を書き（取れた値ごとに `def <名前> : <型> := <値>`。LLM が答えなかった値は `axiom <名前> : <型>`）、`lake build Spec Values` でビルドする。
-4. 値の揃った claim ごとに、定理の候補を書き（`Candidates.lean`）、`lake env lean` で 1 回通す。
+4. 値の揃った claim ごとに、定理の候補を書き（`Candidates.lean`）、`lake env lean` で 1 回通す。値の揃わない `derived` の claim は、偽の定理だけを書く（下の表）。
 
 | `kind` | 書く定理 |
 |---|---|
 | 空（値を比べる行） | `<id>_holds : 命題 := by decide +kernel` と、`<id>_fails : ¬ 命題 := by decide +kernel` |
-| `derived` | 真は、前提の証明を並べる（`comparison` があれば、最後に `decide`）。偽は、どれか 1 つの前提の `_fails`（証明が通ったものだけを使う）か、比較の否定 |
+| `derived` | 真は、前提の証明を並べる（`comparison` があれば、最後に `decide`）。偽は、どれか 1 つの前提の `_fails`（証明が通ったものだけを使う）か、比較の否定。値の揃わないものは、無い値を `∀` で受けた `<id>_fails : ∀ (無い値 : 型), ¬ 命題` だけを書く（A かつ B は、B が偽なら偽。真の定理は書かない） |
 | `axiom` | `axiom <id>_axiom : 命題`。検証される値に対してだけ宣言する |
 | `llm` | 値を比べる行と同じ。ただし、LLM の判定が `inconclusive` なら、どちらの定理も書かない。LLM が答えなかった値を使う行は、`axiom <id>_axiom : 命題`（検証不能の公理） |
 
@@ -37,10 +37,10 @@
 
 | `status` | 条件 |
 |---|---|
-| `unverified` | claim が使う変数の値が、取れなかった（理由付き） |
+| `unverified` | claim が使う変数の値が、取れなかった（理由付き）。ただし、値の揃わない `derived` の claim で、`_fails` が通ったものは、偽 |
 | `axiom`、`unverifiable` | 公理に置いた行。`axiom_kind` が `unverifiable` なら `unverifiable`。LLM が答えなかった `llm` の行も `unverifiable`（理由は「LLM の判定が取れない: …」） |
 | `verified`（真） | `_holds` が通った。頼った公理（標準のもの以外）を残す。LLM が答えなかった値の公理は、その値を使う行の公理に含まれるので、並べない |
-| `verified`（偽） | `_fails` が通った |
+| `verified`（偽） | `_fails` が通った。値の揃わないものは、取れなかった値を `lacking` に残す |
 | `judged` | `llm` の行が `verified` になったもの。機械的検証とは別の枠 |
 | `inconclusive` | どちらも通らなかった。理由は、成り立たなかった前提。前提がすべて成り立つなら、真の定理と偽の定理が通らなかった理由（Lean のエラーの文、宣言されていない公理、Lean の出力に定理が無い） |
 

@@ -80,3 +80,27 @@ def test_a_row_with_no_verdict_carries_the_error_of_lean_for_both_theorems():
 def test_a_row_lean_did_not_reach_says_so():
     results = lean_judge.judge(llm_record("same"), {"R1_holds": []}, {}, {})
     assert results["R2"]["reason"] == "真の定理も偽の定理も通らなかった。真の定理: Lean の出力に、この定理が無い。偽の定理: Lean の出力に、この定理が無い"
+
+
+def missing_record():
+    """値の取れない行（R1）、値を比べる行（R2）、R1 から導く C1、C1 と R2 に頼り、最後に値を比べる C0。"""
+    log, value = {"name": "log", "type": "Log"}, {"name": "value", "type": "ℕ"}
+    return {"axioms": [], "lean_order": ["R1", "R2", "C1", "C0"],
+            "variables": {"log": {"type": "Log"}, "value": {"type": "ℕ", "verified": {"value": 1}}},
+            "claims": [{"id": "R1", "kind": "", "arguments": [log]}, {"id": "R2", "kind": "", "arguments": [value]},
+                       {"id": "C1", "kind": "derived", "arguments": [log], "premises": ["R1"]},
+                       {"id": "C0", "kind": "derived", "arguments": [log, value], "premises": ["C1", "R2"], "comparison": True}]}
+
+
+def test_a_claim_with_a_value_missing_is_false_when_a_part_with_values_is_false():
+    record = missing_record()
+    lines = lean_judge.candidates(record, {"value"})
+    # 無い値は ∀ で受ける。前提の偽の定理には、その前提の無い値を渡す
+    assert ("theorem C0_fails : ∀ (log : Log), ¬ (C0 log value) := fun log h => by first | exact (proved% C1_fails) log h.1 "
+            "| exact (proved% R2_fails) h.2.1 | exact absurd h.2.2 (by decide +kernel)") in lines
+    assert not any(line.startswith(("theorem C0_holds", "theorem R1_")) for line in lines)
+    errors = {"log": "ブランチが無い"}
+    results = lean_judge.judge(record, {"R2_holds": [], "C0_fails": []}, errors, {})
+    assert results["C0"] == {"status": "verified", "verdict": "偽", "axioms": [], "lacking": "値が取れない: log（ブランチが無い）"}
+    # 偽の定理が通らなければ、前と同じく、値が取れない
+    assert results["C1"] == {"status": "unverified", "reason": "値が取れない: log（ブランチが無い）"}
