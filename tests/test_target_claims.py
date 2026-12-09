@@ -1,7 +1,9 @@
-"""ターゲット主張を、スキーマの主張に足す所の確かめ。Lean の出力は、作り物。"""
+"""ターゲット主張を、スキーマの主張に足す所、文の照合、論文を組む所の確かめ。Lean の出力と、LLM の返答は、作り物。"""
+import json
+
 import pytest
 
-from formal_first_verification.verifiers import lean_judge
+from formal_first_verification.verifiers import lean_judge, target_claims
 from formal_first_verification.verifiers.target_claims import with_target_claims
 
 
@@ -41,3 +43,56 @@ def test_a_target_claim_over_a_value_the_schema_lacks_is_unverified():
 def test_a_target_claim_must_have_a_new_number_and_rely_on_claims_of_the_schema(target):
     with pytest.raises(ValueError):
         with_target_claims(schema(), [target | {"explanation": ""}])
+
+
+def judged_schema():
+    """値と判定の入ったスキーマ（判定は、検証の出力の形）。"""
+    record = schema()
+    record |= {"preamble": "structure Check where\n  count : ℕ", "declarations": [],
+               "variables": record["variables"] | {"check": {"type": "Check", "meaning": "数えた結果", "verified": {"value": {"count": 3}}}}}
+    record["claims"][0] |= {"explanation": "数えた数は、宣言のとおり。", "result": {"status": "verified", "verdict": "真", "axioms": []}}
+    record["claims"][1] |= {"explanation": "数える工程。\n- R1 が成り立つ", "result": {"status": "verified", "verdict": "真", "axioms": []}}
+    return record
+
+
+def test_the_sentences_are_shown_to_the_judge_with_their_propositions_and_values(monkeypatch):
+    record = judged_schema()
+    targets = [{"id": "T1", "content_proposition": "check.count = 3", "sentence": "数は \\schema{value:check.count} 個で、x\\_1 である。"},
+               {"id": "T2", "content_proposition": "check.count = 3", "sentence": "数は 3 個で、増えた。"}]
+    asked = {}
+
+    def answer(model, instruction, question):
+        asked.update(model=model, question=question)
+        return '{"T1": {"verdict": "same", "reason": ""}, "T2": {"verdict": "different", "reason": "増えたとは言っていない"}}'
+
+    monkeypatch.setattr(target_claims.llm_judge, "_answer", answer)
+    check = target_claims.check_sentences(record, json.dumps(record, ensure_ascii=False, indent=2), targets, "rikyu/model")
+    assert "Proposition (Lean 4): check.count = 3" in asked["question"] and "- check : Check, 数えた結果, {\"count\": 3}" in asked["question"]
+    # 埋め込みは値に、TeX の逃がしは元の字にして見せる
+    assert "Sentence: 数は 3 個で、x_1 である。" in asked["question"] and "structure Check where" in asked["question"]
+    assert check["verdicts"] == {"T1": {"verdict": "same", "reason": ""}, "T2": {"verdict": "different", "reason": "増えたとは言っていない"}}
+    assert check["model"] == "rikyu/model" and len(check["instructionSha256"]) == 64
+
+
+def test_the_paper_has_only_true_and_matching_sentences_and_the_review_view_links_them_to_their_trees():
+    record = judged_schema()
+    true = {"status": "verified", "verdict": "真", "axioms": []}
+    stored = {"paper": {"title": "題", "sections": [{"heading": "設定", "targets": ["T1", "T2"]}, {"heading": "結果", "targets": ["T3"]}]},
+              "target_claims": [
+                  {"id": "T1", "premises": ["C1"], "content_proposition": "check.count = 3", "sentence": "数は 3 個である。",
+                   "result": true, "sentence_check": {"verdict": "same", "reason": ""}},
+                  {"id": "T2", "premises": ["C1"], "content_proposition": "check.count = 3", "sentence": "数は 3 個で、増えた。",
+                   "result": true, "sentence_check": {"verdict": "different", "reason": "増えたとは言っていない"}},
+                  {"id": "T3", "premises": ["C1"], "content_proposition": "missing = 1", "sentence": "無い値は 1 である。",
+                   "result": {"status": "unverified", "reason": "値が取れない: missing（スキーマに、検証済みの値が無い）"}}]}
+    main, review = target_claims.paper_sources(record, stored)
+    # 論文: 出す文だけ。出す文の無い節は、見出しも出さない
+    assert "\\section{設定}\n数は 3 個である。\n\n\\end{document}" in main and "増えた" not in main and "結果" not in main
+    assert "\\jtitle{題}" in main and "\\input{values}" in main
+    # 開発用の版: すべての文に番号。出す文は、番号からツリーへ。ほかは赤で、理由付き
+    assert "数は 3 個である。\\textsuperscript{\\hyperlink{tree-T1}{1}}" in review
+    assert "\\textcolor{unbackedsentence}{数は 3 個で、増えた。\\textsuperscript{2}（T2。文の照合: different（増えたとは言っていない））}" in review
+    assert "\\textsuperscript{3}（T3。Lean: 値が取れない（missing（スキーマに、検証済みの値が無い）））}" in review
+    tree = review[review.index("\\hypertarget{tree-T1}"):]
+    assert "tree-T2" not in tree and tree.index("内容の式 \\texttt{check.count = 3}") < tree.index("C1 真: 数える工程。") < tree.index("R1 真: 数えた数は")
+    assert "\\hangindent=3.0em\\hspace*{1.5em}C1 真" in tree

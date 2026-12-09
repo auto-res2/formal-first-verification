@@ -7,6 +7,8 @@
                                                            その主張と、その下の主張について、変数の値を検証器から取り、Lean で判定し、結果を宣言のファイルに書く
   python -m formal_first_verification verify_target_claims
                                                            ターゲット主張を、スキーマにある検証済みの値で、Lean に判定させ、結果をターゲット主張のファイルに書く
+  python -m formal_first_verification target_paper <論文のファイル> <開発用の版のファイル>
+                                                           論文に出すターゲット主張（Lean で真、文の照合が same）から、論文と、開発用の版（証明のツリー付き）を書く
   python -m formal_first_verification paper_values <論文のファイル> <書き出すファイル>
                                                            論文が使う埋め込みの定義を、今のスキーマから作る
   python -m formal_first_verification paper_review_view <論文のファイル> <書き出すファイル>
@@ -85,7 +87,9 @@ def verify(mode: str, root: str) -> None:
 
 
 def verify_target_claims() -> None:
-    """ターゲット主張を、スキーマにある検証済みの値で、Lean に判定させ、命題と結果をターゲット主張のファイルに書く。検証器には問い合わせない。"""
+    """ターゲット主張を、スキーマにある検証済みの値で、Lean に判定させ、命題と結果をターゲット主張のファイルに書く。検証器には問い合わせない。
+
+    文の照合の LLM（sentence_check_model）があれば、文（sentence）が内容の式の言うことだけを言っているかを、LLM に照らさせ、結果も書く。"""
     previous = json.loads(SCHEMA.read_text(encoding="utf-8"))
     stored = json.loads(claims.TARGET_CLAIMS.read_text(encoding="utf-8"))
     record = target_claims.with_target_claims(claims.load_schema(), stored["target_claims"])
@@ -106,12 +110,27 @@ def verify_target_claims() -> None:
         target["proposition"], target["result"] = propositions[target["id"]], judged[target["id"]]
         print(f"{target['id']}: {target['result']['status']} {target['result'].get('verdict', '')}"
               + (f"（{target['result']['reason']}）" if "reason" in target["result"] else ""))
+    written = [target for target in stored["target_claims"] if "sentence" in target]
+    sentences_unchecked = False
+    if "sentence_check_model" in stored and written:
+        try:
+            check = target_claims.check_sentences(previous, SCHEMA.read_text(encoding="utf-8"), written, stored["sentence_check_model"])
+            stored["sentence_check"] = {key: check[key] for key in ("model", "instructionSha256", "response")}
+            for target in written:
+                target["sentence_check"] = check["verdicts"][target["id"]]
+        except Exception as error:  # 文の照合が取れなくても、Lean の判定は書く
+            sentences_unchecked = True
+            for target in written:
+                target["sentence_check"] = {"verdict": "unverified", "reason": f"LLM の判定が取れない: {error}"}
+        for target in written:
+            print(f"{target['id']} の文: {target['sentence_check']['verdict']} {target['sentence_check']['reason']}")
     claims.TARGET_CLAIMS.write_text(json.dumps(stored, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    if any(target["result"]["status"] == "unverified" for target in stored["target_claims"]):
+    if sentences_unchecked or any(target["result"]["status"] == "unverified" for target in stored["target_claims"]):
         sys.exit(1)
 
 
 if __name__ == "__main__":
     command, arguments = sys.argv[1], sys.argv[2:]
-    {"run": run, "execute": execute, "lean": lean, "verify": verify, "verify_target_claims": verify_target_claims, "paper_values": paper.write_values,
+    {"run": run, "execute": execute, "lean": lean, "verify": verify, "verify_target_claims": verify_target_claims,
+     "target_paper": target_claims.write_paper, "paper_values": paper.write_values,
      "paper_review_view": paper.write_review_view}[command](*arguments)
