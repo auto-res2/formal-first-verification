@@ -177,7 +177,9 @@ def judge(record: dict, axioms: dict, errors: dict[str, str], lean_errors: dict[
     errors は、取れなかった値の理由。lean_errors は、通らなかった定理の、Lean のエラーの文。"""
     declared = {f"{claim['id']}_axiom" for claim in record["claims"] if claim["kind"] == "axiom" or _unanswered(record, claim)}
     # LLM が答えなかった値の公理。その値を使う行の公理（検証不能）に含まれるので、依存する公理には並べない
-    value_axioms = {f"Values.{name}" for name, variable in record["variables"].items() if "unanswered" in variable.get("verified", {})}
+    # Lean は、open した Values の名前を、Values. を付けずに出すことがある
+    value_axioms = {form for name, variable in record["variables"].items() if "unanswered" in variable.get("verified", {})
+                    for form in (name, f"Values.{name}")}
     allowed = set(record["axioms"]) | declared | value_axioms
     results = {}
 

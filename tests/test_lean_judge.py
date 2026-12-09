@@ -50,8 +50,8 @@ def test_a_row_the_llm_did_not_answer_is_an_unverifiable_axiom_on_an_axiom_for_t
     lines = lean_judge.candidates(record, {"judgement", "value"})
     assert "axiom R1_axiom : R1 judgement" in lines and "theorem R1_holds" not in "\n".join(lines)
     assert any(line.startswith("theorem C1_holds : C1 judgement value := ⟨R1_axiom, R2_holds⟩") for line in lines)
-    # 値の公理は、C1 の依存する公理に出るが、並べない
-    axioms = {"R1_axiom": ["R1_axiom"], "R2_holds": [], "C1_holds": ["R1_axiom", "Values.judgement"], "C0_holds": ["R1_axiom", "Values.judgement"]}
+    # 値の公理は、C1 の依存する公理に出るが、並べない。Lean は、Values. を付けずに出すこともある
+    axioms = {"R1_axiom": ["R1_axiom"], "R2_holds": [], "C1_holds": ["R1_axiom", "Values.judgement"], "C0_holds": ["R1_axiom", "judgement"]}
     results = lean_judge.judge(record, axioms, {}, {})
     assert results["R1"] == {"status": "unverifiable", "axiom_kind": "unverifiable", "axiom": "R1_axiom",
                              "reason": "LLM の判定が取れない: The read operation timed out"}
