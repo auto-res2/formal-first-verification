@@ -71,6 +71,9 @@ def verify(mode: str, root: str) -> None:
         record["variables"][name]["verified"] = {"value": value, "mode": mode, "verify_run": os.environ.get("GITHUB_RUN_ID")}
     for name, reason in errors.items():
         print(f"値が取れない {name}: {reason}")
+    # LLM as a judge が答えなかった値は、値の公理に置き、その値を使う LLM の判定の行を、検証不能の公理にする
+    for name in [name for name in errors if record["variables"][name]["verifier"] == "LLM as a judge"]:
+        record["variables"][name]["verified"] = {"unanswered": errors.pop(name), "mode": mode, "verify_run": os.environ.get("GITHUB_RUN_ID")}
     judged, available = judge_with_lean(record, errors)
     results = {name: result for name, result in judged.items() if name in selected}
     for claim in record["claims"]:

@@ -195,7 +195,7 @@ def record_text(record: dict) -> str:
              "Verified values (name : type, meaning, value):\n\n" + "\n".join(
                  f"{name} : {variable['type']}, {variable['meaning']}, "
                  + json.dumps(variable["verified"]["value"], ensure_ascii=False)[:SHOWN_VALUE_LENGTH]
-                 for name, variable in record["variables"].items() if "verified" in variable)]
+                 for name, variable in record["variables"].items() if "value" in variable.get("verified", {}))]
     return "\n\n".join(parts)
 
 

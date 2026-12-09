@@ -46,7 +46,10 @@ def write_values(record: dict) -> None:
     """検証される値から、Values.lean を書く。"""
     lines = ["import Spec", "/-! 検証される値。parse_claims.py が生成する。手で編集しない。 -/", "namespace Values", "open Spec"]
     for name, variable in record["variables"].items():
-        if "verified" in variable:
+        if "unanswered" in variable.get("verified", {}):
+            # LLM が答えなかった値は、値の代わりに、値の公理を置く
+            lines.append(f"axiom {name} : {variable['type']}")
+        elif "verified" in variable:
             lines.append(f"def {name} : {variable['type']} := {lean_literal(variable['type'], variable['verified']['value'])}")
     (LEAN / "Values.lean").write_text("\n".join(lines + ["end Values", ""]), encoding="utf-8")
 
@@ -61,8 +64,19 @@ def _statement(claim: dict) -> str:
     return " ".join([claim["id"]] + [given.get(argument["name"], argument["name"]) for argument in claim["arguments"]])
 
 
-def _proof(claim: dict) -> str:
-    return f"{claim['id']}_axiom" if claim["kind"] == "axiom" else f"{claim['id']}_holds"
+def _proof(record: dict, claim: dict) -> str:
+    return f"{claim['id']}_axiom" if claim["kind"] == "axiom" or _unanswered(record, claim) else f"{claim['id']}_holds"
+
+
+def _unanswered_reasons(record: dict, claim: dict) -> list[str]:
+    """LLM の判定の行が使う値のうち、LLM が答えなかったものの理由。"""
+    return [record["variables"][argument["name"]]["verified"]["unanswered"] for argument in claim["arguments"]
+            if "unanswered" in record["variables"][argument["name"]].get("verified", {})] if claim["kind"] == "llm" else []
+
+
+def _unanswered(record: dict, claim: dict) -> bool:
+    """LLM が答えなかった行。検証不能の公理に置く。"""
+    return bool(_unanswered_reasons(record, claim))
 
 
 def _llm_judgement(record: dict, claim: dict) -> dict | None:
@@ -90,7 +104,7 @@ def candidates(record: dict, available: set[str]) -> list[str]:
         # LLM が決められなかった行は、真の定理も、偽の定理も書かない。その行に頼る claim は、ほかの前提が偽のときだけ、偽になる
         if _llm_could_not_decide(record, claim):
             continue
-        if claim["kind"] == "axiom":
+        if claim["kind"] == "axiom" or _unanswered(record, claim):
             # 公理は、検証される値に対してだけ宣言する
             axioms.append(f"axiom {name}_axiom : {statement}")
             leaves.append(f"#print axioms {name}_axiom")
@@ -99,7 +113,7 @@ def candidates(record: dict, available: set[str]) -> list[str]:
             premises, compared = claim["premises"], claim.get("comparison", False)
             count = len(premises) + compared
             part = lambda n: "h" + ".2" * n + (".1" if n < count - 1 else "")
-            proofs = [_proof(claims[i]) for i in premises] + ["by decide +kernel"] * compared
+            proofs = [_proof(record, claims[i]) for i in premises] + ["by decide +kernel"] * compared
             refutations = [f"| exact (proved% {i}_fails) {part(n)}" for n, i in enumerate(premises)]
             if compared:
                 refutations.append(f"| exact absurd {part(count - 1)} (by decide +kernel)")
@@ -140,8 +154,10 @@ def judge(record: dict, axioms: dict, errors: dict[str, str], lean_errors: dict[
     """claim ごとの結果。真か偽かは、通った定理で決まる。公理に置いた claim は、公理の種類を返す。
 
     errors は、取れなかった値の理由。lean_errors は、通らなかった定理の、Lean のエラーの文。"""
-    declared = {f"{claim['id']}_axiom" for claim in record["claims"] if claim["kind"] == "axiom"}
-    allowed = set(record["axioms"]) | declared
+    declared = {f"{claim['id']}_axiom" for claim in record["claims"] if claim["kind"] == "axiom" or _unanswered(record, claim)}
+    # LLM が答えなかった値の公理。その値を使う行の公理（検証不能）に含まれるので、依存する公理には並べない
+    value_axioms = {f"Values.{name}" for name, variable in record["variables"].items() if "unanswered" in variable.get("verified", {})}
+    allowed = set(record["axioms"]) | declared | value_axioms
     results = {}
 
     def passed(name: str) -> list[str] | None:
@@ -160,14 +176,18 @@ def judge(record: dict, axioms: dict, errors: dict[str, str], lean_errors: dict[
         lacking = sorted(_needed(claim) & set(errors))
         if lacking:
             results[name] = {"status": "unverified", "reason": "値が取れない: " + "、".join(f"{n}（{errors[n]}）" for n in lacking)}
+        elif _unanswered(record, claim):
+            results[name] = {"status": "unverifiable", "axiom_kind": "unverifiable",
+                             "axiom": f"{name}_axiom" if axioms.get(f"{name}_axiom") is not None else None,
+                             "reason": "LLM の判定が取れない: " + "、".join(_unanswered_reasons(record, claim))}
         elif claim["kind"] == "axiom":
             # 検証器が無くて置いた公理は unverifiable、仕組みへの信頼として置いた公理は axiom
             results[name] = {"status": "unverifiable" if claim["axiom_kind"] == "unverifiable" else "axiom", "axiom_kind": claim["axiom_kind"],
                              "axiom": f"{name}_axiom" if axioms.get(f"{name}_axiom") is not None else None}
         elif (used := passed(f"{name}_holds")) is not None:
-            results[name] = {"status": "verified", "verdict": "真", "axioms": sorted(set(used) - set(record["axioms"]))}
+            results[name] = {"status": "verified", "verdict": "真", "axioms": sorted(set(used) - set(record["axioms"]) - value_axioms)}
         elif (used := passed(f"{name}_fails")) is not None:
-            results[name] = {"status": "verified", "verdict": "偽", "axioms": sorted(set(used) - set(record["axioms"]))}
+            results[name] = {"status": "verified", "verdict": "偽", "axioms": sorted(set(used) - set(record["axioms"]) - value_axioms)}
         else:
             results[name] = {"status": "inconclusive"}
     # LLM as a judge の行は、機械的検証の真（verified）とは、別の枠（judged）にする。その行に頼る行にも、頼っていることを残す

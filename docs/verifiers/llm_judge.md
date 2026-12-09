@@ -58,6 +58,7 @@ LLM に渡すもの。実験コードは、宣言の commit（`L01.value`）の�
 | `model`、`instructionSha256`、`response` | LLM の名前、指示の文のハッシュ値、返答そのもの |
 
 - Lean の側では、`kind` が `llm` の行として、機械的検証とは別の枠にする（[lean_judge.md](lean_judge.md)）。行は、全体の判定（`verdict`）を使う。
+- LLM が答えなかったとき（時間切れ、本文の無い返答が 3 回など）は、値の代わりに値の公理を置き、その行を検証不能にする（[lean_judge.md](lean_judge.md)）。
 
 ## 論文の判定（paper_llm_judgement）
 

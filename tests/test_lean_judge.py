@@ -41,6 +41,23 @@ def test_an_inconclusive_judgement_has_no_theorem_and_makes_what_relies_on_it_in
     assert results["C0"]["status"] == "inconclusive"
 
 
+def test_a_row_the_llm_did_not_answer_is_an_unverifiable_axiom_on_an_axiom_for_the_value(tmp_path, monkeypatch):
+    record = llm_record("same")
+    record["variables"]["judgement"]["verified"] = {"unanswered": "The read operation timed out", "mode": "full", "verify_run": "1"}
+    monkeypatch.setattr(lean_judge, "LEAN", tmp_path)
+    lean_judge.write_values(record)
+    assert "axiom judgement : LlmJudgement" in (tmp_path / "Values.lean").read_text(encoding="utf-8")
+    lines = lean_judge.candidates(record, {"judgement", "value"})
+    assert "axiom R1_axiom : R1 judgement" in lines and "theorem R1_holds" not in "\n".join(lines)
+    assert any(line.startswith("theorem C1_holds : C1 judgement value := ⟨R1_axiom, R2_holds⟩") for line in lines)
+    # 値の公理は、C1 の依存する公理に出るが、並べない
+    axioms = {"R1_axiom": ["R1_axiom"], "R2_holds": [], "C1_holds": ["R1_axiom", "Values.judgement"], "C0_holds": ["R1_axiom", "Values.judgement"]}
+    results = lean_judge.judge(record, axioms, {}, {})
+    assert results["R1"] == {"status": "unverifiable", "axiom_kind": "unverifiable", "axiom": "R1_axiom",
+                             "reason": "LLM の判定が取れない: The read operation timed out"}
+    assert results["C1"] == {"status": "verified", "verdict": "真", "axioms": ["R1_axiom"]} and results["C0"]["verdict"] == "真"
+
+
 def test_a_row_with_no_verdict_carries_the_error_of_lean_for_both_theorems():
     record = llm_record("same")
     lean_file = "\n".join(lean_judge.HEADER + lean_judge.candidates(record, {"judgement", "value"})) + "\n"
