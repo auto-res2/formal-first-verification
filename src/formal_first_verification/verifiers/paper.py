@@ -146,10 +146,10 @@ def embedding(schema_text: str, name: str) -> tuple[list[tuple[str, int]], str]:
 
 
 def _linked(text: str, target: str) -> str:
-    """書く文字を、空白と > の後ろで分けて、分けたものごとに、折り返さない箱に入れたリンクにする。
+    """書く文字を、空白、>、/ の後ろと、16 字ごとに分けて、分けたものごとに、折り返さない箱に入れたリンクにする。
 
-    リンクが行やページをまたぐと、図や表の前後で、dvipdfmx がリンクを作れない。"""
-    pieces = re.findall(r" +|[^ >]*>|[^ >]+", text)
+    リンクが行やページをまたぐと、図や表の前後で、dvipdfmx がリンクを作れない。長い URL やチェックサムは、分けないと段からはみ出す。"""
+    pieces = re.findall(r" +|[^ >/]{0,16}[>/]|[^ >/]{1,16}", text)
     return "".join(piece if piece.isspace() else
                    ("\\allowbreak " if index and not pieces[index - 1].isspace() else "")
                    + f"\\mbox{{\\href{{{target}}}{{{''.join(ESCAPES.get(letter, letter) for letter in piece)}}}}}"

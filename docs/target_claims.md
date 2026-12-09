@@ -106,6 +106,7 @@ PDF のビルド（`build_target_paper.yml`）の後に動かす。ビルドの�
 ```lean
 structure TargetPaperCheck where
   sourceMatchesBuildCommit : Bool                 -- ビルドの論文は、その commit のファイルから組んだものと同じ
+  schemaMatchesVerificationOutput : Bool          -- その commit のスキーマは、verify_claims.yml の、終わった最新の本番の run の出力と同じ
   targetClaimsMatchVerificationOutput : Bool      -- その commit のターゲット主張は、verify_target_claims.yml の最新の run の出力と同じ
   embeddedValueChecksums : List (String × String) -- ビルドの、埋め込みの値
   schemaValueChecksums : List (String × String)   -- その commit のスキーマから作り直した値
@@ -117,11 +118,13 @@ structure TargetPaperCheck where
   currentTargets : List String                    -- 今のターゲット主張
   falseTargets : List String                      -- git の履歴で、一度でも内容（1 段目）が偽だったもの
   negatedTargets : List String                    -- 論文に出す文が、否定（negates）しているもの
+  mainRewriteCount : ℕ                            -- main の書き換え（force push）と削除の数。GitHub の操作の記録から取る
 
 abbrev TP01 (targetPaperCheck : TargetPaperCheck) : Prop :=
-  sourceMatchesBuildCommit = true ∧ targetClaimsMatchVerificationOutput = true ∧
+  sourceMatchesBuildCommit = true ∧ schemaMatchesVerificationOutput = true ∧ targetClaimsMatchVerificationOutput = true ∧
   embeddedValueChecksums = schemaValueChecksums ∧ linkChecksums = sourceLineChecksums ∧
-  (∀ c ∈ declaredClaims, c ∈ coveredClaims) ∧ (∀ t ∈ judgedTargets, t ∈ currentTargets) ∧ (∀ t ∈ falseTargets, t ∈ negatedTargets)
+  (∀ c ∈ declaredClaims, c ∈ coveredClaims) ∧ (∀ t ∈ judgedTargets, t ∈ currentTargets) ∧ (∀ t ∈ falseTargets, t ∈ negatedTargets) ∧
+  mainRewriteCount = 0
 ```
 
 - 出力: `formal/target_paper_check.json`（照らした値、命題、判定）。終了の状態は、`TP01` が真でなければ 1。
@@ -131,6 +134,7 @@ abbrev TP01 (targetPaperCheck : TargetPaperCheck) : Prop :=
 - `explanation` が、式の言うことだけを言っているか（文の照合は、`sentence` だけを見る）。
 - 文の照合は LLM の判定で、機械的検証ではない。
 - ターゲット主張の内容の式を、判定の後に書き換えること。履歴で見るのは、番号が消えていないことと、一度偽になったものの否定が論文にあることだけ。
+- main の履歴の書き換えは、GitHub の操作の記録で数える。GitHub がその記録を残さなくなれば、見つけられない。
 - 宣言した主張と、一度偽になったもの以外の、言わなかったこと。
 
 ## テスト

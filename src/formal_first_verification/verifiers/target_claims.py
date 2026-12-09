@@ -17,7 +17,7 @@ import subprocess
 from pathlib import Path
 
 from ..schema.claims import SCHEMA, TARGET_CLAIMS
-from . import github, llm_judge, paper
+from . import agent_log, github, llm_judge, paper
 from .lean_judge import _needed, _statement
 
 SENTENCE_INSTRUCTION = """You check the sentences of a research paper. Each sentence belongs to one target claim of the study.
@@ -51,6 +51,7 @@ SENTENCE_CHECK_TYPE = """structure SentenceCheck where
 # 論文全体の条件。PDF のビルドの後に、命令 verify_target_paper が判定する
 PAPER_CHECK_TYPE = """structure TargetPaperCheck where
   sourceMatchesBuildCommit : Bool
+  schemaMatchesVerificationOutput : Bool
   targetClaimsMatchVerificationOutput : Bool
   embeddedValueChecksums : List (String × String)
   schemaValueChecksums : List (String × String)
@@ -61,17 +62,21 @@ PAPER_CHECK_TYPE = """structure TargetPaperCheck where
   judgedTargets : List String
   currentTargets : List String
   falseTargets : List String
-  negatedTargets : List String"""
+  negatedTargets : List String
+  mainRewriteCount : ℕ"""
 PAPER_CHECK_PROPOSITION = """abbrev TP01 (targetPaperCheck : TargetPaperCheck) : Prop :=
-  targetPaperCheck.sourceMatchesBuildCommit = true ∧ targetPaperCheck.targetClaimsMatchVerificationOutput = true ∧
+  targetPaperCheck.sourceMatchesBuildCommit = true ∧ targetPaperCheck.schemaMatchesVerificationOutput = true ∧
+  targetPaperCheck.targetClaimsMatchVerificationOutput = true ∧
   targetPaperCheck.embeddedValueChecksums = targetPaperCheck.schemaValueChecksums ∧
   targetPaperCheck.linkChecksums = targetPaperCheck.sourceLineChecksums ∧
   (∀ c ∈ targetPaperCheck.declaredClaims, c ∈ targetPaperCheck.coveredClaims) ∧
   (∀ t ∈ targetPaperCheck.judgedTargets, t ∈ targetPaperCheck.currentTargets) ∧
-  (∀ t ∈ targetPaperCheck.falseTargets, t ∈ targetPaperCheck.negatedTargets)"""
-PAPER_CHECK_EXPLANATION = ("論文のビルドの run の論文は、その commit のターゲット主張とスキーマから組んだものと同じで、ターゲット主張は判定の出力のままで、"
+  (∀ t ∈ targetPaperCheck.falseTargets, t ∈ targetPaperCheck.negatedTargets) ∧
+  targetPaperCheck.mainRewriteCount = 0"""
+PAPER_CHECK_EXPLANATION = ("論文のビルドの run の論文は、その commit のターゲット主張とスキーマから組んだものと同じで、スキーマは本番の検証の出力のままで、"
+                           "ターゲット主張は判定の出力のままで、"
                            "埋め込みの値とリンクはスキーマと同じ。宣言した主張は、すべて論文の文が覆い、一度判定したターゲット主張は消えておらず、"
-                           "内容が偽のターゲット主張は、論文に否定が書かれている。")
+                           "内容が偽のターゲット主張は、論文に否定が書かれている。main の書き換え（force push）と削除は無い。")
 PAPER_CHECK = TARGET_CLAIMS.with_name("target_paper_check.json")
 BUILD_WORKFLOW, BUILD_ARTIFACT = "build_target_paper.yml", "target-paper"
 VERIFY_WORKFLOW, VERIFY_ARTIFACT = "verify_target_claims.yml", "verified-target-claims"
@@ -368,10 +373,12 @@ def paper_check(repository: str) -> dict:
     """ターゲット主張の論文のビルドの、成功した最新の run の artifact を、その run の commit（buildCommit）のファイルと照らした結果。
 
     sourceMatchesBuildCommit は、ビルドに使った論文のファイルが、その commit のターゲット主張とスキーマから組んだものと同じか。
+    schemaMatchesVerificationOutput は、その commit のスキーマが、本番の検証（verify_claims.yml）の、終わった最新の run の出力と同じか。
     targetClaimsMatchVerificationOutput は、その commit のターゲット主張のファイルが、ターゲット主張の判定の、最新の run の出力と同じか。
     埋め込みの値とリンクのチェックサムは、論文の照合（paper.paper_check）と同じ作り方。
     declaredClaims は宣言した主張、coveredClaims は論文に出すターゲット主張が覆う主張。judgedTargets は git の履歴で一度でも判定の付いた
-    ターゲット主張、currentTargets は今のもの。falseTargets は内容（1 段目）が偽のもの、negatedTargets は論文に否定が書かれたもの。"""
+    ターゲット主張、currentTargets は今のもの。falseTargets は git の履歴で一度でも内容（1 段目）が偽だったもの、negatedTargets は論文に否定が書かれたもの。
+    mainRewriteCount は、main の書き換え（force push）と削除の数（GitHub の操作の記録）。履歴を書き換えると、判定の履歴を消せるため。"""
     build = _latest_run(repository, BUILD_WORKFLOW, lambda run: run["conclusion"] == "success", "成功した、ターゲット主張の論文のビルドの run が無い")
     archive = github._artifact(repository, build["id"], BUILD_ARTIFACT)
     files = {Path(name).name: archive.read(name).decode() for name in archive.namelist() if name.endswith(".tex")}
@@ -395,17 +402,21 @@ def paper_check(repository: str) -> dict:
     targets = stored["target_claims"]
     by_id, (judged, false) = {target["id"]: target for target in targets}, judged_history(commit)
     shown = [by_id[identifier] for section in stored["paper"]["sections"] for identifier in section["targets"] if in_paper(by_id[identifier])]
+    activities = [activity for page in json.loads(github._gh("api", "--paginate", "--slurp", f"repos/{repository}/activity?ref={github.BRANCH}&per_page=100"))
+                  for activity in page]
     texts = {"embeddedValues": [(name, built_parts[name][0]) for name in names], "schemaValues": [(name, expected[name][0]) for name in names],
              "links": [(name, built_parts[name][1]) for name in names], "sourceLines": [(name, expected[name][1]) for name in names]}
     return {"buildRun": build["id"], "buildCommit": commit, "verificationRun": verification["id"],
             "sourceMatchesBuildCommit": built == paper_sources(record, stored)[0],
+            "schemaMatchesVerificationOutput": schema_text == paper._verification_output(repository, "full"),
             "targetClaimsMatchVerificationOutput": stored_text == verified_text,
             **texts, "embeddedValueChecksums": paper._checksums(texts["embeddedValues"]), "schemaValueChecksums": paper._checksums(texts["schemaValues"]),
             "linkChecksums": paper._checksums(texts["links"]), "sourceLineChecksums": paper._checksums(texts["sourceLines"]),
             "declaredClaims": [claim["id"] for claim in record["claims"] if DECLARED.fullmatch(claim["id"])],
             "coveredClaims": sorted({target["covers"] for target in shown if "covers" in target}),
             "judgedTargets": sorted(judged), "currentTargets": [target["id"] for target in targets], "falseTargets": sorted(false),
-            "negatedTargets": sorted({target["negates"] for target in shown if "negates" in target})}
+            "negatedTargets": sorted({target["negates"] for target in shown if "negates" in target}),
+            "mainRewriteCount": agent_log.rewrite_count(activities)}
 
 
 def paper_check_record(check: dict, axioms: list[str]) -> dict:
