@@ -1,0 +1,12 @@
+{
+ "osName": "Ubuntu",
+ "osVersion": "24.04",
+ "kernelRelease": "7.0.0-1020-azure",
+ "cpuModel": "AMD EPYC 9V74 80-Core Processor",
+ "cpuArchitecture": "x86_64",
+ "physicalCoreCount": 1,
+ "logicalCpuCount": 2,
+ "memoryGibibytes": 8,
+ "gpuNames": [],
+ "nodeCount": 1
+}

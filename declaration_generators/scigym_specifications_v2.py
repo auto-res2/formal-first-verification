@@ -2,7 +2,7 @@
 
 振る舞いは、実験コードの場所（ファイル、関数）。設定値は、工程の関数の引数で受ける（構成の欄の名前を、snake_case にしたもの）。
 """
-PROMPT_TEMPLATE = 'The following SBML model is incomplete: reactions were removed from a biological system.\nPropose the missing reactions, with kinetic laws, using only the species, compartments, and parameters already defined in the model\n(you may define local parameters inside a kinetic law).\n\nAnswer with one SBML <listOfReactions> element, in the same SBML level and version as the model, inside a single ```xml code block.\n\n```xml\n{partial_model}\n```'
+from scigym_specifications import PROMPT_TEMPLATE  # noqa: F401
 
 CODE_PATH = "src/scigym_once.py"
 MODEL_NAME = "Qwen3-0.6B-Q8_0"

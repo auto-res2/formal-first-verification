@@ -1,0 +1,12 @@
+{
+ "osName": "Ubuntu",
+ "osVersion": "24.04",
+ "kernelRelease": "6.14.0-1017-azure",
+ "cpuModel": "AMD Ryzen 9 7950X3D 16-Core Processor",
+ "cpuArchitecture": "x86_64",
+ "physicalCoreCount": 1,
+ "logicalCpuCount": 2,
+ "memoryGibibytes": 8,
+ "gpuNames": [],
+ "nodeCount": 1
+}
