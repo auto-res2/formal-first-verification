@@ -6,9 +6,12 @@
   python -m formal_first_verification verify full|sanity <主張の番号>
                                                            その主張と、その下の主張について、変数の値を検証器から取り、Lean で判定し、結果を宣言のファイルに書く
   python -m formal_first_verification verify_target_claims
-                                                           ターゲット主張を、スキーマにある検証済みの値で、Lean に判定させ、結果をターゲット主張のファイルに書く
+                                                           宣言した主張ごとのターゲット主張を作り直し、ターゲット主張を、スキーマにある検証済みの値で、
+                                                           内容の式、文の条件の 2 段で Lean に判定させ、結果をターゲット主張のファイルに書く
   python -m formal_first_verification target_paper <論文のファイル> <開発用の版のファイル>
-                                                           論文に出すターゲット主張（Lean で真、文の照合が same）から、論文と、開発用の版（証明のツリー付き）を書く
+                                                           論文に出すターゲット主張（真のものと、検証不能のもの）から、論文と、開発用の版（証明のツリー付き）を書く
+  python -m formal_first_verification verify_target_paper
+                                                           ターゲット主張の論文のビルドの run を、その commit のファイルと照らし、論文全体の条件を Lean で判定する
   python -m formal_first_verification paper_values <論文のファイル> <書き出すファイル>
                                                            論文が使う埋め込みの定義を、今のスキーマから作る
   python -m formal_first_verification paper_review_view <論文のファイル> <書き出すファイル>
@@ -52,11 +55,14 @@ def judge_with_lean(record: dict, errors: dict[str, str]) -> tuple[dict, set[str
     return lean_judge.judge(record, lean_judge.read_axioms(output), errors, lean_judge.read_errors(output, candidates)), available
 
 
+def _repository() -> str:
+    return os.environ.get("GITHUB_REPOSITORY") or subprocess.run(
+        ["gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"], check=True, capture_output=True, text=True).stdout.strip()
+
+
 def verify(mode: str, root: str) -> None:
     """root と、その下の主張について、検証器の値と判定の結果を、スキーマの verified と result に書き足す。ほかの主張の、前の値と結果は、そのまま残す。"""
-    repository = os.environ.get("GITHUB_REPOSITORY") or subprocess.run(
-        ["gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"],
-        check=True, capture_output=True, text=True).stdout.strip()
+    repository = _repository()
     previous = json.loads(SCHEMA.read_text(encoding="utf-8"))
     record = claims.load_schema()
     claims.write_spec(record)
@@ -89,51 +95,93 @@ def verify(mode: str, root: str) -> None:
         sys.exit(1)
 
 
-def verify_target_claims() -> None:
-    """ターゲット主張を、スキーマにある検証済みの値で、Lean に判定させ、命題と結果をターゲット主張のファイルに書く。検証器には問い合わせない。
-
-    文の照合の LLM（sentence_check_model）があれば、文（sentence）が内容の式の言うことだけを言っているかを、LLM に照らさせ、結果も書く。"""
-    previous = json.loads(SCHEMA.read_text(encoding="utf-8"))
-    stored = json.loads(claims.TARGET_CLAIMS.read_text(encoding="utf-8"))
-    record = target_claims.with_target_claims(claims.load_schema(), stored["target_claims"])
+def _with_values(previous: dict, targets: list[dict], checks: dict[str, dict] | None = None) -> dict:
+    """スキーマに、ターゲット主張を足し、スキーマにある検証済みの値を入れたもの。"""
+    record = target_claims.with_target_claims(claims.load_schema(), targets, checks)
     for name, variable in previous["variables"].items():
         if "verified" in variable:
             record["variables"][name]["verified"] = variable["verified"]
     claims.write_spec(record)
+    return record
+
+
+def _report(name: str, result: dict) -> None:
+    print(f"{name}: {result['status']} {result.get('verdict', '')}" + (f"（{result['reason']}）" if "reason" in result else ""))
+
+
+def verify_target_claims() -> None:
+    """ターゲット主張を、スキーマにある検証済みの値で、2 段で Lean に判定させ、結果をターゲット主張のファイルに書く。検証器には問い合わせない。
+
+    先に、宣言した主張ごとのターゲット主張を、スキーマの判定から作り直す。1 段目は、内容の式（content_result）。
+    1 段目で真のものと、検証不能のもので、文（sentence）のあるものを、LLM に照らさせる（sentence_check。sentence_check_model があるとき）。
+    2 段目は、照らした文の条件（sentence_condition）を足した式（result）。文の無いものの result は、1 段目のまま。"""
+    previous = json.loads(SCHEMA.read_text(encoding="utf-8"))
+    schema_text = SCHEMA.read_text(encoding="utf-8")
+    stored = json.loads(claims.TARGET_CLAIMS.read_text(encoding="utf-8"))
+    results = {claim["id"]: claim["result"] for claim in previous["claims"] if "result" in claim}
+    stored["target_claims"] = target_claims.merged(stored["target_claims"], target_claims.declared_targets(claims.load_schema(), results))
+    targets = stored["target_claims"]
+    by_id = {target["id"]: target for target in targets}
+    for target in targets:
+        for key in ("proposition", "content_result", "result", "sentence_check", "sentence_condition"):
+            target.pop(key, None)
+    record = _with_values(previous, targets)
     errors = {name: "スキーマに、検証済みの値が無い" for name, variable in record["variables"].items() if "verified" not in variable}
     judged, available = judge_with_lean(record, errors)
     # スキーマの主張の判定は、スキーマの値から Lean が出し直す。スキーマに書いてある判定と違えば、スキーマの値か判定が、検証の出力のままでない
-    differing = [claim["id"] for claim in previous["claims"] if "result" in claim
-                 and (claim["result"]["status"], claim["result"].get("verdict")) != (judged[claim["id"]]["status"], judged[claim["id"]].get("verdict"))]
+    differing = [name for name, result in results.items() if (result["status"], result.get("verdict")) != (judged[name]["status"], judged[name].get("verdict"))]
     if differing:
         sys.exit(f"スキーマにある判定が、スキーマの値から Lean が出す判定と違う: {differing}")
-    lean_judge.write_theorems(record, judged, available)
     propositions = {claim["id"]: claim["proposition"] for claim in record["claims"]}
-    for target in stored["target_claims"]:
-        target["proposition"], target["result"] = propositions[target["id"]], judged[target["id"]]
-        print(f"{target['id']}: {target['result']['status']} {target['result'].get('verdict', '')}"
-              + (f"（{target['result']['reason']}）" if "reason" in target["result"] else ""))
-    written = [target for target in stored["target_claims"] if "sentence" in target]
+    translated = [target for target in targets if "unverifiable" not in target]
+    for target in translated:
+        target["proposition"], target["content_result"] = propositions[target["id"]], judged[target["id"]]
+        target["result"] = judged[target["id"]]
+        _report(target["id"], target["content_result"])
+    checked = [target for target in targets if "sentence" in target and ("unverifiable" in target or target["content_result"].get("verdict") == "真")]
     sentences_unchecked = False
-    if "sentence_check_model" in stored and written:
+    if "sentence_check_model" in stored and checked:
         try:
-            check = target_claims.check_sentences(previous, SCHEMA.read_text(encoding="utf-8"), written, stored["sentence_check_model"])
+            check = target_claims.check_sentences(previous, schema_text, checked, by_id, stored["sentence_check_model"])
             stored["sentence_check"] = {key: check[key] for key in ("model", "instructionSha256", "response")}
-            for target in written:
+            for target in checked:
                 target["sentence_check"] = check["verdicts"][target["id"]]
-        except Exception as error:  # 文の照合が取れなくても、Lean の判定は書く
+        except Exception as error:  # 文の照合が取れなくても、1 段目の判定は書く
             sentences_unchecked = True
-            for target in written:
-                target["sentence_check"] = {"verdict": "unverified", "reason": f"LLM の判定が取れない: {error}"}
-        for target in written:
-            print(f"{target['id']} の文: {target['sentence_check']['verdict']} {target['sentence_check']['reason']}")
+            print(f"文の照合が取れない: {error}")
+        for target in checked:
+            if "sentence_check" in target:
+                print(f"{target['id']} の文: {target['sentence_check']['verdict']} {target['sentence_check']['reason']}")
+    conditions = {target["id"]: target_claims.sentence_values(target, by_id) for target in checked
+                  if "unverifiable" not in target and "sentence_check" in target}
+    if conditions:
+        record = _with_values(previous, targets, conditions)
+        judged, available = judge_with_lean(record, errors)
+        propositions = {claim["id"]: claim["proposition"] for claim in record["claims"]}
+        for name, condition in conditions.items():
+            by_id[name] |= {"sentence_condition": condition, "proposition": propositions[name], "result": judged[name]}
+            _report(f"{name}（文の条件つき）", judged[name])
+    lean_judge.write_theorems(record, judged, available)
     claims.TARGET_CLAIMS.write_text(json.dumps(stored, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    if sentences_unchecked or any(target["result"]["status"] == "unverified" for target in stored["target_claims"]):
+    if sentences_unchecked or any(target["result"]["status"] == "unverified" for target in translated):
+        sys.exit(1)
+
+
+def verify_target_paper() -> None:
+    """ターゲット主張の論文のビルドの run を、その commit のファイルと照らし、論文全体の条件（TP01）を Lean に判定させ、結果を書く。"""
+    check = target_claims.paper_check(_repository())
+    record = target_claims.paper_check_record(check)
+    claims.write_spec(record)
+    judged, _ = judge_with_lean(record, {})
+    _report("TP01", judged["TP01"])
+    target_claims.PAPER_CHECK.write_text(json.dumps({"check": check, "proposition": target_claims.PAPER_CHECK_PROPOSITION, "result": judged["TP01"]},
+                                                    ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    if judged["TP01"].get("verdict") != "真":
         sys.exit(1)
 
 
 if __name__ == "__main__":
     command, arguments = sys.argv[1], sys.argv[2:]
     {"run": run, "execute": execute, "lean": lean, "verify": verify, "verify_target_claims": verify_target_claims,
-     "target_paper": target_claims.write_paper, "paper_values": paper.write_values,
+     "target_paper": target_claims.write_paper, "verify_target_paper": verify_target_paper, "paper_values": paper.write_values,
      "paper_review_view": paper.write_review_view}[command](*arguments)
