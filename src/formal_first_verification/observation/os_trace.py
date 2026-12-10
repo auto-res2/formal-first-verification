@@ -34,9 +34,9 @@ libc.prctl.argtypes = [ctypes.c_int] + [ctypes.c_ulong] * 4
 
 PTRACE_TRACEME, PTRACE_SYSCALL, PTRACE_SETOPTIONS, PTRACE_GET_SYSCALL_INFO = 0, 24, 0x4200, 0x420E
 PTRACE_SINGLESTEP, PTRACE_GETREGS, PTRACE_SETREGS, PTRACE_GETREGSET, PTRACE_SETREGSET = 9, 12, 13, 0x4204, 0x4205
-PTRACE_EVENT_EXEC = 4
-# 頼みごとの停止を見分ける印、スレッドと子プロセスを追う、見張り役が終わったら相手も終わらせる
-OPTIONS = 0x1 | 0x2 | 0x4 | 0x8 | 0x10 | 0x100000
+PTRACE_EVENT_EXEC, PTRACE_EVENT_EXIT = 4, 6
+# 頼みごとの停止を見分ける印、スレッドと子プロセスを追う、終わる直前に止める、見張り役が終わったら相手も終わらせる
+OPTIONS = 0x1 | 0x2 | 0x4 | 0x8 | 0x10 | 0x40 | 0x100000
 WAIT_ALL = 0x40000000
 PR_SET_PTRACER, ANY_PROCESS = 0x59616D61, (1 << 64) - 1
 WRITE_FLAGS = 0o1 | 0o2 | 0o100 | 0o1000 | 0o2000  # 書くために開く、作る、切り詰める、書き足す
@@ -371,7 +371,7 @@ def trace(command: list[str], environment: dict, watched: set[str], code_paths: 
     libc.ptrace(PTRACE_SETOPTIONS, root, None, ctypes.c_void_p(OPTIONS))
     libc.ptrace(PTRACE_SYSCALL, root, None, None)
     start = link(f"/proc/{root}/cwd")
-    seen, pending, events, result = {root}, {}, [], {}
+    seen, pending, events, result, high_water = {root}, {}, [], {}, 0
     watched, watched_reads = tuple(watched), tuple(watched_reads)
     # 読むために開いたファイル: (プロセス, ファイル記述子) → 場所、開いたスレッド、呼び出しの並び、読んだバイト数。読み込みの途中のスレッド → (プロセス, 記述子)
     reading, in_read, processes = {}, {}, {}
@@ -482,12 +482,12 @@ def trace(command: list[str], environment: dict, watched: set[str], code_paths: 
 
     while True:
         try:
-            thread, status, usage = os.wait4(-1, WAIT_ALL)
+            thread, status = os.waitpid(-1, WAIT_ALL)
         except ChildProcessError:
             break
         if os.WIFEXITED(status) or os.WIFSIGNALED(status):
             if thread == root:
-                result = {"exitStatus": os.WEXITSTATUS(status) if os.WIFEXITED(status) else -os.WTERMSIG(status), "maxMemoryKibibytes": usage.ru_maxrss}
+                result = {"exitStatus": os.WEXITSTATUS(status) if os.WIFEXITED(status) else -os.WTERMSIG(status), "maxMemoryKibibytes": high_water}
                 break
             continue
         stop, deliver = os.WSTOPSIG(status), 0
@@ -545,9 +545,13 @@ def trace(command: list[str], environment: dict, watched: set[str], code_paths: 
         elif stop == signal.SIGTRAP and not status >> 16 and on_breakpoint(thread):
             deliver = postponed.pop(thread, 0)
         elif stop == signal.SIGTRAP and status >> 16:
-            # スレッドや子プロセスを作った、プログラムを入れ替えた、という知らせ。入れ替えたプロセスには、印は無い
+            # スレッドや子プロセスを作った、プログラムを入れ替えた、終わろうとしている、という知らせ。入れ替えたプロセスには、印は無い
             if status >> 16 == PTRACE_EVENT_EXEC:
                 entries[process_of(thread)], returns[process_of(thread)] = {}, {}
+            elif status >> 16 == PTRACE_EVENT_EXIT and thread == root:
+                # 最大のメモリは、メモリをまだ持っている、終わる直前に読む。終わった後の ru_maxrss は、CPU ごとにためた数え
+                # （64 KiB のページで、CPU 1 つあたり最大 18 MiB ほど）を足さない値で、CPU の多い計算機では小さく出る（0 にもなる）
+                high_water = int(re.search(r"^VmHWM:\s+(\d+)", Path(f"/proc/{root}/status").read_text(), re.M).group(1))
         elif stop == signal.SIGSTOP and thread not in seen:
             pass  # 新しいスレッドや子プロセスの、最初の停止
         else:

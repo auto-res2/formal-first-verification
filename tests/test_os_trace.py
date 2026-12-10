@@ -94,3 +94,8 @@ def test_a_partial_read_is_recorded_with_its_byte_count(tmp_path):
     record = traced(tmp_path, "read_part_of_reference", watch_read=("reference",))
     reads = [(event["writer"], event["bytesRead"], event["size"]) for event in record["events"] if event["operation"] == "read"]
     assert reads == [("experiment.read_part_of_reference", 2, 6)]
+
+
+def test_the_peak_memory_is_read_before_the_process_ends(tmp_path):
+    # 終わった後の ru_maxrss は、CPU の多い計算機で小さく出る（0 にもなる）ので、終わる直前に読んだ値を記録する
+    assert traced(tmp_path, "hold_memory")["maxMemoryKibibytes"] >= 64 * 1024

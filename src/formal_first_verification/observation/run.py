@@ -177,31 +177,39 @@ def _status(pid: int) -> dict:
         return {}
 
 
-def _gpu_process_ids() -> set[int]:
+def _gpu_processes() -> dict[int, int]:
+    """GPU を使うプロセスと、その GPU のメモリ使用量（MiB。GPU ごとの値の和）。nvidia-smi が数を返さない行（[N/A]）は、0 とする。"""
     if not shutil.which("nvidia-smi"):
-        return set()
-    listed = subprocess.run(["nvidia-smi", "--query-compute-apps=pid", "--format=csv,noheader"], capture_output=True, text=True).stdout
-    return {int(line) for line in listed.split() if line.isdigit()}
+        return {}
+    listed = subprocess.run(["nvidia-smi", "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"],
+                            capture_output=True, text=True).stdout
+    processes = {}
+    for line in listed.splitlines():
+        process, _, memory = (part.strip() for part in line.partition(","))
+        if process.isdigit():
+            processes[int(process)] = processes.get(int(process), 0) + (int(memory) if memory.isdigit() else 0)
+    return processes
 
 
 def _new_peak() -> dict:
-    return {"peakMemoryMebibytes": 0, "peakThreadCount": 0, "peakProcessCount": 0, "peakGpuProcessCount": 0}
+    return {"peakMemoryMebibytes": 0, "peakThreadCount": 0, "peakProcessCount": 0, "peakGpuProcessCount": 0, "peakGpuMemoryMebibytes": 0}
 
 
-def _sample(peak: dict, root: int, gpu_process_ids: set[int]) -> None:
-    """そのプロセスの木の、今のメモリ使用量、スレッドの数、プロセスの数、GPU を使うプロセスの数で、最大を更新する。"""
+def _sample(peak: dict, root: int, gpu_processes: dict[int, int]) -> None:
+    """そのプロセスの木の、今のメモリ使用量、スレッドの数、プロセスの数、GPU を使うプロセスの数、GPU のメモリ使用量（木の和）で、最大を更新する。"""
     tree = _process_tree(root)
     statuses = [status for status in map(_status, tree) if "Threads" in status]
     memory = max((int(status.get("VmRSS", "0 kB").split()[0]) for status in statuses), default=0)
     peak["peakMemoryMebibytes"] = max(peak["peakMemoryMebibytes"], math.ceil(memory / 1024))
     peak["peakThreadCount"] = max(peak["peakThreadCount"], sum(int(status["Threads"]) for status in statuses))
     peak["peakProcessCount"] = max(peak["peakProcessCount"], len(statuses))
-    peak["peakGpuProcessCount"] = max(peak["peakGpuProcessCount"], len(gpu_process_ids & set(tree)))
+    peak["peakGpuProcessCount"] = max(peak["peakGpuProcessCount"], len(gpu_processes.keys() & set(tree)))
+    peak["peakGpuMemoryMebibytes"] = max(peak["peakGpuMemoryMebibytes"], sum(gpu_processes.get(process, 0) for process in set(tree)))
 
 
 def _run_and_monitor(command: list[str], environment: dict, watched: list[Path], watched_reads: list[Path], code_paths: list[str],
                      server_process_id: int | None) -> tuple[dict, dict]:
-    """実験のプロセスを、見張り役（OS の観測）の下で起動し、終わるまで、プロセスの数、スレッドの数、メモリ使用量、GPU を使うプロセスの数を測る。
+    """実験のプロセスを、見張り役（OS の観測）の下で起動し、終わるまで、プロセスの数、スレッドの数、メモリ使用量、GPU を使うプロセスの数と GPU のメモリ使用量を測る。
 
     watched のファイル（フォルダ）への書き込みと、watched_reads のファイル（フォルダ）を読むために開くこと、外への接続は、
     見張り役が、observed_operations.json に記録する。推論サーバーのプロセスがあれば、同じ間隔で、別に測る。"""
@@ -219,16 +227,16 @@ def _run_and_monitor(command: list[str], environment: dict, watched: list[Path],
     experiment = int(process_id_file.read_text())
     peak, server_peak = _new_peak(), _new_peak()
     while observer.poll() is None:
-        gpu_process_ids = _gpu_process_ids()
-        _sample(peak, experiment, gpu_process_ids)
+        gpu_processes = _gpu_processes()
+        _sample(peak, experiment, gpu_processes)
         if server_process_id is not None:
-            _sample(server_peak, server_process_id, gpu_process_ids)
+            _sample(server_peak, server_process_id, gpu_processes)
         time.sleep(0.01)
     process_id_file.unlink()
     environment_file.unlink()
     if observer.returncode != 0:
         sys.exit(f"実験のコマンドが失敗した: {command}")
-    # 終了時に OS が報告する、実験のプロセスの最大のメモリ使用量（KiB）。見張り役が、受け取って記録している
+    # OS が持っている、実験のプロセスの最大のメモリ使用量（KiB）。見張り役が、終わる直前に読んで記録している
     return {"final": {"maxMemoryMebibytes": math.ceil(json.loads(writes.read_text())["maxMemoryKibibytes"] / 1024)}, "sampled": peak}, server_peak
 
 
@@ -263,15 +271,43 @@ def _at(value, keys: list):
     return value
 
 
+def _build_from_source(source: dict) -> dict:
+    """推論サーバーを、宣言した repository の tag から組む。取り出した commit が宣言と同じか、組んだものの版の表示がその commit を指すかを確かめる。
+
+    modules は、組むときと動かすときに要る環境モジュール（例: cuda/12.9.2）。読み込むのは run を起動する側で、ここでは、読み込まれているかを確かめて記録する。"""
+    loaded = [module for module in os.environ.get("LOADEDMODULES", "").split(":") if module]
+    if missing := [module for module in source.get("modules", []) if module not in loaded]:
+        sys.exit(f"宣言した環境モジュールが、読み込まれていない: {missing}")
+    path = source["path"]
+    # 版の番号を commit の数で決めるもの（llama.cpp）があるので、履歴はすべて取る。ファイルの中身は、取り出すときに取る
+    subprocess.run(["git", "clone", "--quiet", "--filter=blob:none", "--no-checkout", source["repository"], path], check=True)
+    subprocess.run(["git", "-C", path, "-c", "advice.detachedHead=false", "checkout", "--quiet", "--detach", f"refs/tags/{source['tag']}"],
+                   check=True)
+    commit = subprocess.run(["git", "-C", path, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    if commit != source["commit"]:
+        sys.exit(f"tag {source['tag']} の commit が、宣言と違う: {commit}")
+    subprocess.run(source["configure"], check=True)
+    subprocess.run(source["build"], check=True)
+    shown = subprocess.run(source["version_command"], check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout.strip()
+    if not any(commit.startswith(word) for word in re.findall(r"\b[0-9a-f]{7,40}\b", shown)):
+        sys.exit(f"組んだものの版の表示が、宣言の commit を指さない: {shown}")
+    return {"repository": source["repository"], "tag": source["tag"], "commit": commit, "loadedModules": loaded,
+            "configure": source["configure"], "build": source["build"], "version": shown}
+
+
 def _start_inference_server(server: dict) -> tuple[subprocess.Popen, dict]:
     """推論サーバーを、実験のプロセスの外で用意して起動する。応答するまで待ち、サーバーへの問い合わせの結果を、そのまま記録する。
 
-    配布物（archive）とモデルのファイル（model）は、ここで取得し、チェックサムを記録する。
+    配布物（archive）とモデルのファイル（model）は、ここで取得し、チェックサムを記録する。配布物の代わりに source があれば、そこから組む。
     loadedModel は、サーバーが、読み込んだと答えたパス（問い合わせの結果の、loaded_model_keys をたどった先）のファイルと、そのチェックサム。"""
-    archive, model = server["archive"], server["model"]
-    record = {"archive": {"location": archive["location"], "checksum": _download(archive["location"], Path(archive["path"]))},
-              "model": {"location": model["location"], "path": model["path"], "checksum": _download(model["location"], Path(model["path"]))}}
-    shutil.unpack_archive(archive["path"], archive["extract_to"], filter="data")
+    model = server["model"]
+    record = {"model": {"location": model["location"], "path": model["path"], "checksum": _download(model["location"], Path(model["path"]))}}
+    if "source" in server:
+        record["source"] = _build_from_source(server["source"])
+    else:
+        archive = server["archive"]
+        record["archive"] = {"location": archive["location"], "checksum": _download(archive["location"], Path(archive["path"]))}
+        shutil.unpack_archive(archive["path"], archive["extract_to"], filter="data")
     variables = _parallelism_variables(server["parallelism"])
     with INFERENCE_SERVER_FULL_LOG.open("wb") as log:
         started = subprocess.Popen(server["command"], env=os.environ | variables, stdout=log, stderr=subprocess.STDOUT)

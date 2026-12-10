@@ -68,6 +68,16 @@ def connect_outside():
     datagram.close()
 
 
+KEPT = []
+
+
+def hold_memory():
+    block = bytearray(64 * 1024 * 1024)
+    for offset in range(0, len(block), 4096):
+        block[offset] = 1
+    KEPT.append(block)
+
+
 def build_prompt(values, template, count):
     return template.format(count=count) + "x" * 5000
 

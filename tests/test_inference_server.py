@@ -1,9 +1,12 @@
-"""推論サーバーを使う研究のために足した部品の確かめ。サーバーの用意と起動と記録、鍵の無い上流への中継、レスポンスの欄の値、chat template の照合。
+"""推論サーバーを使う研究のために足した部品の確かめ。サーバーの用意（配布物か、宣言した tag から組む）と起動と記録、GPU の測り方、
+鍵の無い上流への中継、レスポンスの欄の値、chat template の照合。
 
 本物の推論サーバーと、本物のモデルは使わない（サーバーは、応答を返すだけの作り物）。"""
 import hashlib
 import json
+import os
 import socket
+import subprocess
 import sys
 import tarfile
 import threading
@@ -59,7 +62,7 @@ def test_the_server_is_prepared_started_measured_and_recorded(tmp_path, monkeypa
     started, record = run._start_inference_server(server)
     try:
         sampled = run._new_peak()
-        run._sample(sampled, started.pid, set())
+        run._sample(sampled, started.pid, {})
         run._stop_inference_server(started, server, record, sampled)
     finally:
         started.kill()
@@ -78,6 +81,73 @@ def test_the_server_is_prepared_started_measured_and_recorded(tmp_path, monkeypa
     assert (run.RUN_OUTPUT / "inference_server.log").read_text() == "load_model: initializing, n_slots = 1\n"
     assert not run.INFERENCE_SERVER_FULL_LOG.exists()
     assert started.poll() is not None
+
+
+def tagged_repository(tmp_path) -> tuple[str, str]:
+    """作り物のサーバーを置いて、tag v1 を付けたリポジトリ。その場所（URL）と commit。"""
+    upstream = tmp_path / "upstream"
+    upstream.mkdir()
+    (upstream / "fake_server.py").write_text(FAKE_SERVER)
+    git = ["git", "-C", str(upstream), "-c", "user.name=test", "-c", "user.email=test@example.com"]
+    subprocess.run(["git", "init", "--quiet", str(upstream)], check=True)
+    subprocess.run(git + ["add", "."], check=True)
+    subprocess.run(git + ["commit", "--quiet", "-m", "server"], check=True)
+    subprocess.run(git + ["tag", "v1"], check=True)
+    return upstream.as_uri(), subprocess.run(git + ["rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def declared_source(location: str, commit: str) -> dict:
+    # 組む手順の代わりに、写すだけ。版の表示は、取り出した commit の頭を出す
+    return {"repository": location, "tag": "v1", "commit": commit, "path": "server/src", "modules": ["cuda/12.9.2"],
+            "configure": [sys.executable, "-c", "import os; os.makedirs('server/build', exist_ok=True)"],
+            "build": [sys.executable, "-c", "import shutil; shutil.copy('server/src/fake_server.py', 'server/build/fake_server.py')"],
+            "version_command": ["git", "-C", "server/src", "log", "-1", "--format=version: 1 (%h)"]}
+
+
+def test_the_server_is_built_from_the_declared_tag(tmp_path, monkeypatch):
+    location, commit = tagged_repository(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("LOADEDMODULES", "gcc/13:cuda/12.9.2")
+    Path("source").mkdir()
+    Path("source/model.bin").write_bytes(b"weights")
+    port = free_port()
+    server = {"source": declared_source(location, commit), "model": {"location": "source/model.bin", "path": "models/model.bin"},
+              "command": [sys.executable, "server/build/fake_server.py", str(port), "models/model.bin"],
+              "parallelism": {"threadCount": 1, "processCount": 1, "gpuCount": 0},
+              "ready_url": f"http://127.0.0.1:{port}/health", "queries": {"props": f"http://127.0.0.1:{port}/props"},
+              "loaded_model_keys": ["props", "model_path"], "log_pattern": "n_slots"}
+    started, record = run._start_inference_server(server)
+    started.kill()
+    started.wait()
+    short = subprocess.run(["git", "-C", "server/src", "rev-parse", "--short", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    assert "archive" not in record
+    assert record["source"] == {"repository": location, "tag": "v1", "commit": commit, "loadedModules": ["gcc/13", "cuda/12.9.2"],
+                                "configure": server["source"]["configure"], "build": server["source"]["build"], "version": f"version: 1 ({short})"}
+    assert record["loadedModel"] == {"path": "models/model.bin", "checksum": hashlib.sha256(b"weights").hexdigest()}
+
+
+@pytest.mark.parametrize("change", [{"commit": "0" * 40}, {"modules": ["cuda/13.0"]},
+                                    {"version_command": [sys.executable, "-c", "print('version: 0 (unknown)')"]}])
+def test_a_build_that_differs_from_the_declaration_stops(tmp_path, monkeypatch, change):
+    location, commit = tagged_repository(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("LOADEDMODULES", "cuda/12.9.2")
+    with pytest.raises(SystemExit):
+        run._build_from_source(declared_source(location, commit) | change)
+
+
+def test_gpu_memory_is_summed_over_the_process_tree(tmp_path, monkeypatch):
+    # 作り物の nvidia-smi。このプロセスが GPU 2 枚を使い、ほかのプロセス（1 番）の値は、数を返さない
+    fake = tmp_path / "bin/nvidia-smi"
+    fake.parent.mkdir()
+    fake.write_text(f"#!/bin/sh\necho '{os.getpid()}, 1500'\necho '{os.getpid()}, 500'\necho '1, [N/A]'\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake.parent}{os.pathsep}{os.environ['PATH']}")
+    processes = run._gpu_processes()
+    assert processes == {os.getpid(): 2000, 1: 0}
+    peak = run._new_peak()
+    run._sample(peak, os.getpid(), processes)
+    assert peak["peakGpuProcessCount"] == 1 and peak["peakGpuMemoryMebibytes"] == 2000
 
 
 def test_the_proxy_adds_no_key_when_none_is_given(tmp_path):
