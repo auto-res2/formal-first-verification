@@ -149,7 +149,7 @@ def test_the_made_target_claims_keep_the_sentences_the_agent_wrote():
 def test_the_sentences_are_shown_to_the_judge_with_their_propositions_and_values(monkeypatch):
     record = judged_schema()
     targets = [{"id": "T1", "content_proposition": "check.count = 3", "sentence": "数は \\schema{value:check.count} 個で、x\\_1 である。"},
-               {"id": "TC1", "premises": ["C1"], "sentence": "数は、宣言のとおりだった。"},
+               {"id": "TC1", "premises": ["C1"], "sentence": "数は、宣言のとおり \\schema{value:check.count} 個だった。"},
                {"id": "TC2", "unverifiable": "C2 は 値が取れない（log）", "sentence": "ログは確かめられない。"},
                {"id": "TC3", "covers": "C1", "unverifiable": "C1 は 値が取れない（log）", "sentence": "数は、事前に決めたとおりだった。"}]
     asked = {}
@@ -164,9 +164,10 @@ def test_the_sentences_are_shown_to_the_judge_with_their_propositions_and_values
     assert "Proposition (Lean 4):\ncheck.count = 3" in question and "- check : Check, 数えた結果, {\"count\": 3}" in question
     # 埋め込みは値に、TeX の逃がしは元の字にして見せる
     assert "Sentence: 数は 3 個で、x_1 である。" in question and "structure Check where" in question
-    # 内容の式の無いものは、頼る主張の命題と、その下の行の命題と、参照する宣言
+    # 内容の式の無いものは、頼る主張の命題と、その下の行の命題と、参照する宣言と、文に埋め込んだ値
     shown = question[question.index("Target claim TC1"):question.index("Target claim TC2")]
     assert "abbrev C1 (check : Check)" in shown and "abbrev R1 (declared" in shown and "Declaration C1 (Lean 4):\ndef C1.value" in shown
+    assert "- check : Check, 数えた結果" in shown
     assert "Target claim TC2 (unverifiable: C2 は 値が取れない（log）)\nSentence: ログは確かめられない。" in question
     assert check["verdicts"]["TC2"] == {"verdict": "same", "reason": ""} and len(check["instructionSha256"]) == 64
     # 宣言した主張ごとの検証不能のものは、覆う主張の式を直した文として照らす

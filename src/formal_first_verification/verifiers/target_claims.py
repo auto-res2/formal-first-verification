@@ -272,7 +272,9 @@ def sentence_question(record: dict, schema_text: str, targets: list[dict]) -> st
         shown = _shown(record, target)
         content = target.get("content_proposition") if "unverifiable" not in target else None
         content = _comparison(claims[target["predicted"]]) if "predicted" in target else content
-        used = [name for name in record["variables"] if re.search(rf"(?<![\w.]){re.escape(name)}(?!\w)", content or "")]
+        # C の一覧だけのものは、内容の式が無いので、文に埋め込んだ値も見せる
+        embedded = set(paper.embedded_names(target["sentence"]))
+        used = [name for name in record["variables"] if name in embedded or re.search(rf"(?<![\w.]){re.escape(name)}(?!\w)", content or "")]
         rows = [claims[name] for name in re.findall(r"^abbrev (\w+)", shown, re.M) if name in claims]
         referred = sorted(set(re.findall(r"(?<![\w.])([A-Z]\d\d)\.value\b", shown))
                           | {value.split(".")[0] for row in rows for value in row.get("declared", {}).values()})
