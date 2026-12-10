@@ -15,6 +15,8 @@ HEADER = ["import Spec", "import Values", "open Spec Values",
           "  let name ← realizeGlobalConstNoOverloadWithInfo theoremName",
           "  if (← collectAxioms name).contains ``sorryAx then throwError \"{name} は証明されていない\"",
           "  return mkConst name"]
+# ターゲット主張の定理のファイル。C の定理は、Theorems.lean（本番の検証の判定）のものを引く。proved% も、Theorems.lean のもの
+TARGETS_HEADER = ["import Spec", "import Values", "import Theorems", "open Spec Values"]
 
 
 def _query(repository: str, mode: str, name: str, variable: dict):
@@ -147,6 +149,17 @@ def candidates(record: dict, available: set[str]) -> list[str]:
                        f"#print axioms {name}_holds", f"#print axioms {name}_fails"]
     # 導く claims は、lean_order の順（前提が先）に置く
     return axioms + leaves + [line for name in record["lean_order"] if name in derived for line in derived[name]]
+
+
+def target_candidates(record: dict, available: set[str], names: set[str]) -> list[str]:
+    """names の主張（ターゲット主張）の、真の定理と偽の定理の候補。前提の主張は、証明し直さず、Theorems.lean の定理を引く。"""
+    pattern = re.compile(r"(?:theorem|#print axioms) (\w+)_(?:holds|fails)\b")
+    return [line for line in candidates(record, available) if (match := pattern.match(line)) and match.group(1) in names]
+
+
+def cited_names() -> list[str]:
+    """Theorems.lean の、定理と公理の名前。ターゲット主張の定理と並べて公理を出させ、前提の判定を読む。"""
+    return re.findall(r"^(?:theorem|axiom) ([\w.]+)", (LEAN / "Theorems.lean").read_text(encoding="utf-8"), re.M)
 
 
 def read_axioms(lean_output: str) -> dict[str, list[str] | None]:

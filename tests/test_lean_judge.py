@@ -104,3 +104,16 @@ def test_a_claim_with_a_value_missing_is_false_when_a_part_with_values_is_false(
     assert results["C0"] == {"status": "verified", "verdict": "偽", "axioms": [], "lacking": "値が取れない: log（ブランチが無い）"}
     # 偽の定理が通らなければ、前と同じく、値が取れない
     assert results["C1"] == {"status": "unverified", "reason": "値が取れない: log（ブランチが無い）"}
+
+
+def test_a_target_claim_cites_the_theorems_of_the_verification_instead_of_proving_its_claims_again(tmp_path, monkeypatch):
+    monkeypatch.setattr(lean_judge, "LEAN", tmp_path)
+    (tmp_path / "Theorems.lean").write_text("import Spec\naxiom R1_axiom : R1 judgement\ntheorem R2_holds : R2 value := by decide +kernel\n"
+                                            "theorem C1_holds : C1 judgement value := ⟨R1_axiom, R2_holds⟩\n", encoding="utf-8")
+    assert lean_judge.cited_names() == ["R1_axiom", "R2_holds", "C1_holds"]
+    record = llm_record("same")
+    record["claims"].append({"id": "T1", "kind": "derived", "arguments": record["claims"][2]["arguments"], "premises": ["C1"]})
+    record["lean_order"].append("T1")
+    assert lean_judge.target_candidates(record, {"judgement", "value"}, {"T1"}) == [
+        "theorem T1_holds : T1 judgement value := C1_holds", "theorem T1_fails : ¬ (T1 judgement value) := fun h => by first | exact (proved% C1_fails) h",
+        "#print axioms T1_holds", "#print axioms T1_fails"]

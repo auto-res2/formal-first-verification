@@ -170,6 +170,11 @@ def used_names(source: str) -> list[str]:
     return list(dict.fromkeys(USE.findall(_without_comments(source))))
 
 
+def embedded_names(source: str) -> list[str]:
+    """論文のファイルに埋め込んだものの、元の名前。value: は変数の名前、declared: は宣言の番号。ほか（判定、数など）は、埋め込みの名前のまま。"""
+    return [name.split(":", 1)[1].split(".")[0] if name.split(":", 1)[0] in ("value", "declared") else name for name in used_names(source)]
+
+
 def definitions(schema_text: str, source: str, address: str) -> str:
     """論文のファイルが使う埋め込みの、定義のファイルの中身。address は、スキーマのファイルの URL（行の番号を除く）。"""
     lines = [f"\\providecommand{{\\{MACRO}}}[1]{{\\csname {MACRO}@#1\\endcsname}}", "\\providecommand{\\target}[2]{#2}"]

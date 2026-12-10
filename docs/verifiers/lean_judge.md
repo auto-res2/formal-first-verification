@@ -47,6 +47,7 @@
    - `llm` の行で、LLM の判定が `same` 以外なら、LLM の理由を残す。
    - `judged` の行に頼る行には、`reliesOnLlmJudgement`（頼った `llm` の行）を付ける。前提をたどって伝える。
 7. 結果を `claims[].result` に書く。判定の付いた定理を `Theorems.lean` に書き、メインの claim に `main_claim` の名前を付ける。
+   - `Theorems.lean` は、ターゲット主張の判定（[../target_claims.md](../target_claims.md)）が、スキーマから書き直して `lake build` で組み、ターゲット主張の証明から引く。
 8. 終了コード: 未検証の claim か、公理を宣言できなかった公理の行があれば、1。真、偽、`inconclusive` は研究の結果なので、0。
 
 ## 出力

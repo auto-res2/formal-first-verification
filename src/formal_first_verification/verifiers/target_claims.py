@@ -1,14 +1,17 @@
-"""ターゲット主張。スキーマにある検証済みの値と、検証済みの主張に頼って言う主張。検証器には問い合わせない。
+"""ターゲット主張。宣言した主張（C）の番号の一覧に頼って言う主張。検証器には問い合わせない。
 
-論文は、ターゲット主張から組む。判定は 2 段。
-1 段目は、内容の式（と、頼る主張）を Lean で判定する。agent は、1 段目で真になったものにだけ、内容の式を直した文（sentence）を書く。
-2 段目は、文の条件（埋め込み以外の数は内容の式に出る数だけ、文の照合が same）を、ターゲット主張の式に足して、もう一度 Lean で判定する。
-文の照合は、LLM が、文が内容の式の言うことだけを言っているかを照らす（形式化の忠実性検証）。
+命題は、頼る C の「かつ」。C の判定は、本番の検証の判定（Theorems.lean の定理）を引いて組み、C を証明し直さない。
+論文は、ターゲット主張から組む。ターゲット主張 1 つに、文が 1 つ。判定は 2 段。
+1 段目は、命題を Lean で判定する。agent は、ターゲット主張ごとに、命題を直した文（sentence）を書く。
+2 段目は、文の条件（埋め込み以外の数は内容の式に出る数だけ、埋め込んだ値はその命題の C が使う値だけ、文の数は 1、文の照合が same）を、
+ターゲット主張の式に足して、もう一度 Lean で判定する。文の照合は、LLM が、文が式の言うことだけを言っているかを照らす（形式化の忠実性検証）。
 検証不能のターゲット主張（unverifiable）は、Lean の式を持たない。論文に、赤の文として出る。
 
+agent が書くのは、番号、頼る C の番号の一覧（premises）、文。内容の式と、覆う主張（covers）は書けない。
 宣言した主張（C01、C02、…）ごとに、ターゲット主張を、検証機構が必ず作る（番号は T と主張の番号。covers に主張の番号）。
 形は、スキーマの判定で決まる。真なら、その主張に頼るだけ。偽なら、記録と読み取りの条件の R に頼り、偽の R の否定を言う。
-値が取れないなどで判定が無ければ、検証不能。
+メインの主張は、前提の C がすべて真で偽なら、同じ前提と、値の比較の否定。ほかで真でなければ、勝ち負けを言わず、
+実験の前の予想だけ（宣言の L01 に頼り、予想した主張を predicted に持つ）。値が取れないなどで判定が無ければ、検証不能。
 """
 import hashlib
 import json
@@ -16,7 +19,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from ..schema.claims import SCHEMA, TARGET_CLAIMS
+from ..schema.claims import DECLARED, SCHEMA, TARGET_CLAIMS, lean_literal
 from . import agent_log, github, llm_judge, paper
 from .lean_judge import _needed, _statement
 
@@ -27,6 +30,10 @@ For each value, its type, its meaning and the verified value are given. The comm
 Judge whether the sentence states what the proposition states, and nothing more:
 no fact, cause, comparison, scope or interpretation that the proposition does not state. The sentence may leave out part of the proposition.
 The words that name a value may follow the meaning of the value. Values written in the sentence were inserted from the record.
+
+A target claim of kind "prediction" has the proposition that the study declared, before the experiment, as its prediction.
+Judge whether the sentence states this prediction as made before the experiment, and nothing more:
+it must not state whether the prediction held, nor any measured value.
 
 A target claim of kind "unverifiable" has no proposition: the study could not verify it, for the reason given.
 Judge whether the sentence states no number, measured fact, comparison or relation that would need verification, and does not contradict the record.
@@ -47,7 +54,11 @@ PLATEX_REPLACEMENTS = {"⁻": "^-", "⁹": "9"}
 SENTENCE_CHECK_TYPE = """structure SentenceCheck where
   writtenNumbers : List String
   propositionNumbers : List String
+  embeddedValues : List String
+  targetValues : List String
+  sentenceCount : ℕ
   fidelity : String"""
+SENTENCE_FIELDS = re.findall(r"^  (\w+) : (.+)$", SENTENCE_CHECK_TYPE, re.M)
 # 論文全体の条件。PDF のビルドの後に、命令 verify_target_paper が判定する
 PAPER_CHECK_TYPE = """structure TargetPaperCheck where
   sourceMatchesBuildCommit : Bool
@@ -76,48 +87,38 @@ PAPER_CHECK_PROPOSITION = """abbrev TP01 (targetPaperCheck : TargetPaperCheck) :
 PAPER_CHECK_EXPLANATION = ("論文のビルドの run の論文は、その commit のターゲット主張とスキーマから組んだものと同じで、スキーマは本番の検証の出力のままで、"
                            "ターゲット主張は判定の出力のままで、"
                            "埋め込みの値とリンクはスキーマと同じ。宣言した主張は、すべて論文の文が覆い、一度判定したターゲット主張は消えておらず、"
-                           "内容が偽のターゲット主張は、論文に否定が書かれている。main の書き換え（force push）と削除は無い。")
+                           "内容の式が偽のターゲット主張は、論文に否定が書かれている。main の書き換え（force push）と削除は無い。")
 PAPER_CHECK = TARGET_CLAIMS.with_name("target_paper_check.json")
 BUILD_WORKFLOW, BUILD_ARTIFACT = "build_target_paper.yml", "target-paper"
 VERIFY_WORKFLOW, VERIFY_ARTIFACT = "verify_target_claims.yml", "verified-target-claims"
-DECLARED = re.compile(r"C\d+")
 RECORDING_CONDITIONS = ("artifact への記録条件", "artifact からの読み取り条件")
 # 検証機構が作るターゲット主張の欄。agent の書いた欄（文など）は残す
-GENERATED_FIELDS = ("covers", "premises", "content_proposition", "unverifiable", "explanation")
+GENERATED_FIELDS = ("covers", "premises", "content_proposition", "predicted", "unverifiable", "explanation")
+# agent の書くターゲット主張に、あってはならない欄。T に C 以外の中身を入れさせず、宣言した主張を覆ったことにさせない
+MECHANISM_FIELDS = ("covers", "content_proposition", "predicted", "negates")
+DECLARATION = re.compile(r"(?<![\w.])([A-Z]\d+)\.value\b")
 
 
-def _content(target: dict, targets: dict) -> str | None:
-    """内容の式。negates のターゲット主張は、否定する主張の内容の式の否定。"""
-    if "negates" in target:
-        negated = targets.get(target["negates"], {})
-        if not negated.get("content_proposition"):
-            raise ValueError(f"{target['id']}: 否定するターゲット主張 {target['negates']} が無いか、内容の式が無い")
-        return f"¬ ({negated['content_proposition']})"
-    return target.get("content_proposition")
-
-
-def _premises(target: dict, targets: dict) -> list[str]:
-    return targets[target["negates"]].get("premises", []) if "negates" in target else target.get("premises", [])
-
-
-def with_target_claims(record: dict, targets: list[dict], checks: dict[str, dict] | None = None) -> dict:
+def with_target_claims(record: dict, targets: list[dict], checks: dict[str, dict]) -> dict:
     """スキーマに、ターゲット主張を、導く主張として足したもの。命題は、頼る主張の「かつ」の最後に、内容の式が付く。
 
-    checks（ターゲット主張の番号 → 文の条件の値）があれば、その文の条件を、内容の式に足す（2 段目）。検証不能のターゲット主張は、足さない。"""
-    claims, by_id, checks = {claim["id"]: claim for claim in record["claims"]}, {target["id"]: target for target in targets}, checks or {}
-    variables = record["variables"] | {f"sentence{name}": {"type": "SentenceCheck", "meaning": f"{name} の文の条件（埋め込み以外の数、内容の式に出る数、文の照合）",
-                                                           "verified": {"value": check}} for name, check in checks.items()}
+    checks（ターゲット主張の番号 → 文の条件の値）にあるものは、その文の条件を、内容の式に足す（2 段目）。検証不能のターゲット主張は、足さない。"""
+    claims = {claim["id"]: claim for claim in record["claims"]}
+    variables = record["variables"] | {f"sentence{name}": {"type": "SentenceCheck", "meaning": f"{name} の文の条件", "verified": {"value": check}}
+                                       for name, check in checks.items()}
     added = []
     for target in targets:
         if "unverifiable" in target:
             continue
-        name, premises, content = target["id"], _premises(target, by_id), _content(target, by_id)
+        name, premises, content = target["id"], target.get("premises", []), target.get("content_proposition")
         unknown = [premise for premise in premises if premise not in claims]
         if name in claims or unknown or not (premises or content):
             raise ValueError(f"{name}: 番号がスキーマの主張と重なる、頼る主張がスキーマに無い（{unknown}）、または、頼る主張も内容の式も無い")
         if name in checks:
             sentence = f"sentence{name}"
-            condition = f"(∀ n ∈ {sentence}.writtenNumbers, n ∈ {sentence}.propositionNumbers) ∧ {sentence}.fidelity = \"same\""
+            condition = (f"(∀ n ∈ {sentence}.writtenNumbers, n ∈ {sentence}.propositionNumbers) ∧ "
+                         f"(∀ v ∈ {sentence}.embeddedValues, v ∈ {sentence}.targetValues) ∧ "
+                         f"{sentence}.sentenceCount = 1 ∧ {sentence}.fidelity = \"same\"")
             content = f"({content}) ∧ {condition}" if content else condition
         # 内容の式が使う値。点の後ろの名前は、項目の名前なので、数えない
         used = set(re.findall(r"(?<![\w.])\w+", content or "")) & set(variables)
@@ -126,9 +127,14 @@ def with_target_claims(record: dict, targets: list[dict], checks: dict[str, dict
         binders = "".join(f" ({argument['name']} : {argument['type']})" for argument in arguments)
         parts = [_statement(claims[premise]) for premise in premises] + ([f"({content})"] if content else [])
         added.append({"id": name, "kind": "derived", "premises": premises, "comparison": bool(content), "arguments": arguments,
-                      "explanation": target["explanation"], "proposition": f"abbrev {name}{binders} : Prop :=\n  " + " ∧\n  ".join(parts)})
-    return record | {"variables": variables, "claims": record["claims"] + added, "lean_order": record["lean_order"] + [claim["id"] for claim in added]} | (
-        {"preamble": record["preamble"] + "\n\n" + SENTENCE_CHECK_TYPE} if checks else {})
+                      "explanation": target.get("explanation", ""), "proposition": f"abbrev {name}{binders} : Prop :=\n  " + " ∧\n  ".join(parts)})
+    return record | {"variables": variables, "claims": record["claims"] + added, "lean_order": record["lean_order"] + [claim["id"] for claim in added]}
+
+
+def sentence_definitions(checks: dict[str, dict]) -> list[str]:
+    """2 段目の、文の条件の型と値（Lean）。Targets.lean の、ターゲット主張の命題の前に置く。"""
+    value = lambda check: "{ " + ", ".join(f"{field} := {lean_literal(kind, check[field])}" for field, kind in SENTENCE_FIELDS) + " }"
+    return [SENTENCE_CHECK_TYPE] + [f"def sentence{name} : SentenceCheck := {value(check)}" for name, check in checks.items()] if checks else []
 
 
 def _comparison(claim: dict) -> str:
@@ -148,6 +154,14 @@ def declared_targets(record: dict, results: dict[str, dict]) -> list[dict]:
         target = {"id": f"T{name}", "covers": name}
         if result.get("verdict") == "真":
             made.append(target | {"premises": [name], "explanation": claim["explanation"].split("\n")[0]})
+            continue
+        if name == record["main_claim"]:
+            # 前提の C がすべて真なら、偽は値の比較のせい。ほかは、勝ち負けを言えないので、実験の前の予想だけ（宣言の L01 に頼る）
+            if result.get("verdict") == "偽" and all(verdict(premise) == "真" for premise in claim["premises"]):
+                made.append(target | {"premises": claim["premises"], "content_proposition": f"¬ ({_comparison(claim)})",
+                                      "explanation": f"{name} の値の比較が成り立たない"})
+            else:
+                made.append(target | {"premises": ["L01"], "predicted": name, "explanation": f"{name} は、実験の前に宣言した予想"})
             continue
         if result.get("verdict") != "偽":
             lacking = re.findall(r"(\w+)（", result.get("reason", ""))
@@ -179,17 +193,45 @@ def declared_targets(record: dict, results: dict[str, dict]) -> list[dict]:
 
 
 def merged(targets: list[dict], generated: list[dict]) -> list[dict]:
-    """ターゲット主張のファイルの並びに、検証機構が作るターゲット主張を入れる。作る欄は作り直し、agent の書いた欄は残す。"""
-    made = {target["id"]: target for target in generated}
+    """ターゲット主張のファイルの並びに、検証機構が作るターゲット主張を入れる。作る欄は作り直し、agent の書いた欄は残す。
+
+    agent の書いたターゲット主張に、検証機構の欄があるか、宣言した主張でない前提があれば、止める。"""
+    made, declared = {target["id"]: target for target in generated}, {target["covers"] for target in generated}
+    for target in targets:
+        forbidden = [key for key in MECHANISM_FIELDS if key in target]
+        undeclared = [premise for premise in target.get("premises", []) if premise not in declared]
+        if target["id"] not in made and (forbidden or undeclared):
+            raise ValueError(f"{target['id']}: agent の書くターゲット主張に、検証機構の欄（{forbidden}）か、宣言した主張でない前提（{undeclared}）がある")
     kept = [{key: value for key, value in target.items() if key not in GENERATED_FIELDS} | made.pop(target["id"])
             if target["id"] in made else target for target in targets]
     return kept + list(made.values())
 
 
-def sentence_values(target: dict, targets: dict) -> dict:
-    """文の条件の値（2 段目で、Lean に渡す）。"""
-    return {"writtenNumbers": paper.written_numbers(target["sentence"]), "propositionNumbers": paper.NUMBER.findall(_content(target, targets) or ""),
-            "fidelity": target["sentence_check"]["verdict"]}
+def target_values(record: dict, target: dict) -> list[str]:
+    """文に埋め込んでよい名前。頼る主張（検証不能のものは、覆う主張）と、その下の行が使う値と宣言の番号、内容の式に出る値と宣言の番号。
+
+    予想のターゲット主張は、ほかに、予想した主張の値の比較に出る宣言の番号（測った値は、予想の文に書かない）。record は、命題の引数を読み足したスキーマ。"""
+    claims = {claim["id"]: claim for claim in record["claims"]}
+    roots = [target["covers"]] if "unverifiable" in target and "covers" in target else target.get("premises", [])
+    rows = list({row["id"]: row for root in roots for row in paper.under(record, root)}.values())
+    content = target.get("content_proposition") or ""
+    names = set().union(*(_needed(row) for row in rows)) | {value.split(".")[0] for row in rows for value in row.get("declared", {}).values()}
+    names |= set(re.findall(r"(?<![\w.])\w+", content)) & set(record["variables"])
+    names |= set(DECLARATION.findall(content + (_comparison(claims[target["predicted"]]) if "predicted" in target else "")))
+    return sorted(names)
+
+
+def sentence_values(record: dict, target: dict) -> dict:
+    """文の条件の値。文の数は「。」の数。"""
+    return {"writtenNumbers": paper.written_numbers(target["sentence"]), "propositionNumbers": paper.NUMBER.findall(target.get("content_proposition") or ""),
+            "embeddedValues": paper.embedded_names(target["sentence"]), "targetValues": target_values(record, target),
+            "sentenceCount": target["sentence"].count("。"), "fidelity": target["sentence_check"]["verdict"]}
+
+
+def passes(condition: dict) -> bool:
+    """文の条件を満たすか（Lean の式と同じ中身）。Lean の式を持たない、検証不能の文に使う。"""
+    return (set(condition["writtenNumbers"]) <= set(condition["propositionNumbers"]) and set(condition["embeddedValues"]) <= set(condition["targetValues"])
+            and condition["sentenceCount"] == 1 and condition["fidelity"] == "same")
 
 
 def _filled(schema_text: str, sentence: str) -> str:
@@ -198,20 +240,23 @@ def _filled(schema_text: str, sentence: str) -> str:
     return UNESCAPED.sub(r"\1", text)
 
 
-def _shown(record: dict, target: dict, targets: dict) -> str:
-    """LLM に見せる式。内容の式があれば、それ。無ければ、頼る主張（検証不能のものは、覆う主張）の命題と、その下の行の命題。"""
-    content = _content(target, targets) if "unverifiable" not in target else None
+def _shown(record: dict, target: dict) -> str:
+    """LLM に見せる式。内容の式があれば、それ。予想のものは、予想した主張の命題。
+    ほかは、頼る主張（検証不能のものは、覆う主張）の命題と、その下の行の命題。"""
+    content = target.get("content_proposition") if "unverifiable" not in target else None
     if content:
         return content
     claims = {claim["id"]: claim for claim in record["claims"]}
+    if "predicted" in target:
+        return claims[target["predicted"]]["proposition"]
     parts = []
-    for premise in [target["covers"]] if "unverifiable" in target else _premises(target, targets):
+    for premise in [target["covers"]] if "unverifiable" in target else target["premises"]:
         parts += [claims[premise].get("definitions"), claims[premise]["proposition"]]
         parts += [claims[row]["proposition"] for row in claims[premise].get("premises", []) if claims[row]["kind"] != "derived"]
     return "\n".join(filter(None, parts))
 
 
-def sentence_question(record: dict, schema_text: str, targets: list[dict], all_targets: dict) -> str:
+def sentence_question(record: dict, schema_text: str, targets: list[dict]) -> str:
     """LLM に見せるもの。共通の記号と、ターゲット主張ごとの、式、使う値（型、意味、値）、参照する宣言、文。検証不能のものは、理由と文。
 
     record は、スキーマ（検証された値つき）。文の埋め込みは、値にして見せる。"""
@@ -224,13 +269,14 @@ def sentence_question(record: dict, schema_text: str, targets: list[dict], all_t
         if "unverifiable" in target and "covers" not in target:
             parts.append("\n".join([f"Target claim {target['id']} (unverifiable: {target['unverifiable']})", sentence]))
             continue
-        shown = _shown(record, target, all_targets)
-        content = _content(target, all_targets) if "unverifiable" not in target else None
+        shown = _shown(record, target)
+        content = target.get("content_proposition") if "unverifiable" not in target else None
+        content = _comparison(claims[target["predicted"]]) if "predicted" in target else content
         used = [name for name in record["variables"] if re.search(rf"(?<![\w.]){re.escape(name)}(?!\w)", content or "")]
         rows = [claims[name] for name in re.findall(r"^abbrev (\w+)", shown, re.M) if name in claims]
         referred = sorted(set(re.findall(r"(?<![\w.])([A-Z]\d\d)\.value\b", shown))
                           | {value.split(".")[0] for row in rows for value in row.get("declared", {}).values()})
-        lines = [f"Target claim {target['id']} (translation)", f"Proposition (Lean 4):\n{shown}"]
+        lines = [f"Target claim {target['id']} ({'prediction' if 'predicted' in target else 'translation'})", f"Proposition (Lean 4):\n{shown}"]
         lines += ["Values (name : type, meaning, value):"] + [
             f"- {name} : {record['variables'][name]['type']}, {record['variables'][name]['meaning']}, "
             + json.dumps(record["variables"][name].get("verified", {}).get("value"), ensure_ascii=False)[:llm_judge.SHOWN_VALUE_LENGTH]
@@ -240,18 +286,18 @@ def sentence_question(record: dict, schema_text: str, targets: list[dict], all_t
     return "\n\n".join(parts)
 
 
-def check_sentences(record: dict, schema_text: str, targets: list[dict], all_targets: dict, model: str) -> dict:
+def check_sentences(record: dict, schema_text: str, targets: list[dict], model: str) -> dict:
     """文の照合。ターゲット主張ごとの判定と理由（verdicts）と、LLM の名前、指示の文のハッシュ値、返答そのもの（組ごと）。
 
     問いが長いと、LLM が時間内に答えないので、問いが SENTENCE_QUESTION_LENGTH 字までになるよう、ターゲット主張を組に分けて聞く。"""
     groups = [[]]
     for target in targets:
-        if groups[-1] and len(sentence_question(record, schema_text, groups[-1] + [target], all_targets)) > SENTENCE_QUESTION_LENGTH:
+        if groups[-1] and len(sentence_question(record, schema_text, groups[-1] + [target])) > SENTENCE_QUESTION_LENGTH:
             groups.append([])
         groups[-1].append(target)
     verdicts, responses = {}, []
     for group in groups:
-        answer = llm_judge._answer(model, SENTENCE_INSTRUCTION, sentence_question(record, schema_text, group, all_targets))
+        answer = llm_judge._answer(model, SENTENCE_INSTRUCTION, sentence_question(record, schema_text, group))
         responses.append(answer)
         judgement = llm_judge.read_answer(answer, tuple(target["id"] for target in group))
         verdicts |= {viewpoint["name"]: {"verdict": viewpoint["verdict"], "reason": viewpoint["reason"]} for viewpoint in judgement["viewpoints"]}
@@ -259,12 +305,10 @@ def check_sentences(record: dict, schema_text: str, targets: list[dict], all_tar
 
 
 def in_paper(target: dict) -> bool:
-    """論文に出すか。真のターゲット主張（2 段目の判定。文の条件を含む）と、照合が same で、埋め込み以外の数の無い、検証不能の文。"""
-    if "sentence" not in target or "sentence_check" not in target:
+    """論文に出すか。真のターゲット主張（2 段目の判定。文の条件を含む）と、文の条件を満たす、検証不能の文。"""
+    if "sentence_condition" not in target:
         return False
-    if "unverifiable" in target:
-        return target["sentence_check"]["verdict"] == "same" and not paper.written_numbers(target["sentence"])
-    return "sentence_condition" in target and target["result"].get("verdict") == "真"
+    return passes(target["sentence_condition"]) if "unverifiable" in target else target["result"].get("verdict") == "真"
 
 
 def _tex(text: str) -> str:
@@ -287,11 +331,16 @@ def _excluded_because(target: dict) -> str:
         return "文が無い"
     check = target.get("sentence_check", {})
     checked = f"文の照合: {check.get('verdict', '無い')}" + (f"（{check['reason']}）" if check.get("reason") else "")
-    numbers = f"埋め込み以外の数: {'、'.join(paper.written_numbers(target['sentence'])) or 'なし'}。"
-    return numbers + checked if "unverifiable" in target else f"文の条件が通らない。{numbers}{checked}"
+    if "sentence_condition" not in target:
+        return checked
+    condition = target["sentence_condition"]
+    outside = [name for name in condition["embeddedValues"] if name not in condition["targetValues"]]
+    conditions = (f"埋め込み以外の数: {'、'.join(condition['writtenNumbers']) or 'なし'}。命題の C の値でない埋め込み: {'、'.join(outside) or 'なし'}。"
+                  f"文の数: {condition['sentenceCount']}。{checked}")
+    return conditions if "unverifiable" in target else f"文の条件が通らない。{conditions}"
 
 
-def _tree(claims: dict, target: dict, targets: dict) -> list[str]:
+def _tree(claims: dict, target: dict) -> list[str]:
     """ターゲット主張の、証明のツリー。根は内容の式と文の条件、その下に、頼る主張を、前提をたどって並べる。行ごとに、判定と、説明の 1 行目。"""
     def line(depth: int, tex: str) -> str:
         return f"\\par\\noindent\\hangindent={(depth + 1) * 1.5}em\\hspace*{{{depth * 1.5}em}}{tex}"
@@ -301,12 +350,14 @@ def _tree(claims: dict, target: dict, targets: dict) -> list[str]:
         return ([line(depth, f"{name} {_tex(_word(claim['result']))}: {_tex(claim['explanation'].split(chr(10))[0])}")]
                 + [row for premise in claim.get("premises", []) for row in walk(premise, depth + 1)])
 
-    content, check = _content(target, targets), target["sentence_check"]
-    root = f"内容の式 \\texttt{{{_tex(content).replace('/', '/' + chr(92) + 'allowbreak{}')}}}" if content else "頼る主張が成り立つ"
-    numbers = "、".join(target["sentence_condition"]["writtenNumbers"]) or "なし"
+    content, check, condition = target.get("content_proposition"), target["sentence_check"], target["sentence_condition"]
+    root = f"内容の式 \\texttt{{{_tex(content).replace('/', '/' + chr(92) + 'allowbreak{}')}}}" if content else (
+        f"{target['predicted']} を予想した（宣言に頼る）" if "predicted" in target else "頼る主張が成り立つ")
+    numbers, embedded = "、".join(condition["writtenNumbers"]) or "なし", "、".join(condition["embeddedValues"]) or "なし"
     return ([line(0, f"{target['id']} {_tex(_word(target['result']))}: {root}"),
-             line(1, _tex(f"文の条件: 埋め込み以外の数 {numbers}（内容の式に出る数だけ）、文の照合 {check['verdict']}"))]
-            + [row for premise in _premises(target, targets) for row in walk(premise, 1)])
+             line(1, _tex(f"文の条件: 埋め込み以外の数 {numbers}（内容の式に出る数だけ）、埋め込み {embedded}（命題の C の値だけ）、"
+                          f"文の数 {condition['sentenceCount']}、文の照合 {check['verdict']}"))]
+            + [row for premise in target["premises"] for row in walk(premise, 1)])
 
 
 def _outline(stored: dict) -> list[str]:
@@ -340,7 +391,7 @@ def paper_sources(record: dict, stored: dict) -> tuple[str, str]:
             review_part.append(f"{target['sentence']}\\textsuperscript{{\\hyperlink{{tree-{identifier}}}{{{number}}}}}")
             # 要旨と本文の両方に出る文は、ツリーを 1 つだけ置く
             if f"\\hypertarget{{tree-{identifier}}}{{}}" not in "".join(trees):
-                trees.extend([f"\\hypertarget{{tree-{identifier}}}{{}}\\subsection*{{文 {number}（{identifier}）}}"] + _tree(claims, target, targets))
+                trees.extend([f"\\hypertarget{{tree-{identifier}}}{{}}\\subsection*{{文 {number}（{identifier}）}}"] + _tree(claims, target))
         return main_part, review_part
 
     abstract = sentences(stored["paper"].get("abstract", []))
@@ -382,22 +433,26 @@ def _latest_run(repository: str, workflow: str, wanted, missing: str) -> dict:
 
 
 def judged_history(commit: str) -> tuple[set[str], set[str]]:
-    """commit までの git の履歴で、ターゲット主張のファイルに、一度でも判定が書かれたターゲット主張と、一度でも内容（1 段目）が偽だったもの。"""
+    """commit までの git の履歴で、ターゲット主張のファイルに、一度でも判定が書かれたターゲット主張と、内容の式を持ち、一度でも 1 段目が偽だったもの。
+
+    C の一覧だけのターゲット主張の偽は、偽の C の、宣言した主張ごとのターゲット主張が言うので、数えない。"""
     path = TARGET_CLAIMS.as_posix()
     commits = subprocess.run(["git", "log", "--format=%H", commit, "--", path], check=True, capture_output=True, text=True).stdout.split()
     judged, false = set(), set()
     for sha in commits:
         stored = json.loads(subprocess.run(["git", "show", f"{sha}:{path}"], check=True, capture_output=True, text=True).stdout)
         judged |= {target["id"] for target in stored["target_claims"] if "result" in target or "content_result" in target}
-        false |= {target["id"] for target in stored["target_claims"] if target.get("content_result", {}).get("verdict") == "偽"}
+        false |= {target["id"] for target in stored["target_claims"]
+                  if "content_proposition" in target and target.get("content_result", {}).get("verdict") == "偽"}
     return judged, false
 
 
-def paper_check(repository: str) -> dict:
+def paper_check(repository: str, verification_repository: str) -> dict:
     """ターゲット主張の論文のビルドの、成功した最新の run の artifact を、その run の commit（buildCommit）のファイルと照らした結果。
 
     sourceMatchesBuildCommit は、ビルドに使った論文のファイルが、その commit のターゲット主張とスキーマから組んだものと同じか。
     schemaMatchesVerificationOutput は、その commit のスキーマが、本番の検証（verify_claims.yml）の、終わった最新の run の出力と同じか。
+    本番の検証の run は、verification_repository のもの（ほかの研究の検証の出力から、論文を組み直すとき、そのリポジトリ）。
     targetClaimsMatchVerificationOutput は、その commit のターゲット主張のファイルが、ターゲット主張の判定の、最新の run の出力と同じか。
     埋め込みの値とリンクのチェックサムは、論文の照合（paper.paper_check）と同じ作り方。
     declaredClaims は宣言した主張、coveredClaims は論文に出すターゲット主張が覆う主張。judgedTargets は git の履歴で一度でも判定の付いた
@@ -427,22 +482,22 @@ def paper_check(repository: str) -> dict:
     targets = stored["target_claims"]
     by_id, (judged, false) = {target["id"]: target for target in targets}, judged_history(commit)
     shown = [by_id[identifier] for identifier in _outline(stored) if in_paper(by_id[identifier])]
-    shown_contents = {_content(target, by_id) for target in shown if "unverifiable" not in target}
+    shown_contents = {target.get("content_proposition") for target in shown}
     activities = [activity for page in json.loads(github._gh("api", "--paginate", "--slurp", f"repos/{repository}/activity?ref={github.BRANCH}&per_page=100"))
                   for activity in page]
     texts = {"embeddedValues": [(name, built_parts[name][0]) for name in names], "schemaValues": [(name, expected[name][0]) for name in names],
              "links": [(name, built_parts[name][1]) for name in names], "sourceLines": [(name, expected[name][1]) for name in names]}
     return {"buildRun": build["id"], "buildCommit": commit, "verificationRun": verification["id"],
             "sourceMatchesBuildCommit": built == paper_sources(record, stored)[0],
-            "schemaMatchesVerificationOutput": schema_text == paper._verification_output(repository, "full"),
+            "schemaMatchesVerificationOutput": schema_text == paper._verification_output(verification_repository, "full"),
             "targetClaimsMatchVerificationOutput": stored_text == verified_text,
             **texts, "embeddedValueChecksums": paper._checksums(texts["embeddedValues"]), "schemaValueChecksums": paper._checksums(texts["schemaValues"]),
             "linkChecksums": paper._checksums(texts["links"]), "sourceLineChecksums": paper._checksums(texts["sourceLines"]),
             "declaredClaims": [claim["id"] for claim in record["claims"] if DECLARED.fullmatch(claim["id"])],
             "coveredClaims": sorted({target["covers"] for target in shown if "covers" in target}),
             "judgedTargets": sorted(judged), "currentTargets": [target["id"] for target in targets], "falseTargets": sorted(false),
-            "negatedTargets": sorted(target["id"] for target in targets if "unverifiable" not in target and _content(target, by_id)
-                                     and f"¬ ({_content(target, by_id)})" in shown_contents),
+            "negatedTargets": sorted(target["id"] for target in targets if target.get("content_proposition")
+                                     and f"¬ ({target['content_proposition']})" in shown_contents),
             "mainRewriteCount": agent_log.rewrite_count(activities)}
 
 

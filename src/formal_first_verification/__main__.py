@@ -6,11 +6,11 @@
   python -m formal_first_verification verify full|sanity <主張の番号>
                                                            その主張と、その下の主張について、変数の値を検証器から取り、Lean で判定し、結果を宣言のファイルに書く
   python -m formal_first_verification verify_target_claims
-                                                           宣言した主張ごとのターゲット主張を作り直し、ターゲット主張を、スキーマにある検証済みの値で、
-                                                           内容の式、文の条件の 2 段で Lean に判定させ、結果をターゲット主張のファイルに書く
+                                                           宣言した主張ごとのターゲット主張を作り直し、ターゲット主張を、スキーマの判定（C の定理）を引いて、
+                                                           命題、文の条件の 2 段で Lean に判定させ、結果をターゲット主張のファイルに書く
   python -m formal_first_verification target_paper <論文のファイル> <開発用の版のファイル>
                                                            論文に出すターゲット主張（真のものと、検証不能のもの）から、論文と、開発用の版（証明のツリー付き）を書く
-  python -m formal_first_verification verify_target_paper
+  python -m formal_first_verification verify_target_paper <本番の検証の run のあるリポジトリ>
                                                            ターゲット主張の論文のビルドの run を、その commit のファイルと照らし、論文全体の条件を Lean で判定する
   python -m formal_first_verification paper_values <論文のファイル> <書き出すファイル>
                                                            論文が使う埋め込みの定義を、今のスキーマから作る
@@ -24,7 +24,7 @@ import sys
 
 from .observation.run import execute, run
 from .schema import claims
-from .schema.claims import FORMAL, SCHEMA
+from .schema.claims import FORMAL, LEAN, SCHEMA
 from .verifiers import lean_judge, paper, target_claims
 
 
@@ -95,54 +95,69 @@ def verify(mode: str, root: str) -> None:
         sys.exit(1)
 
 
-def _with_values(previous: dict, targets: list[dict], checks: dict[str, dict] | None = None) -> dict:
-    """スキーマに、ターゲット主張を足し、スキーマにある検証済みの値を入れたもの。"""
-    record = target_claims.with_target_claims(claims.load_schema(), targets, checks)
-    for name, variable in previous["variables"].items():
-        if "verified" in variable:
-            record["variables"][name]["verified"] = variable["verified"]
-    claims.write_spec(record)
-    return record
-
-
 def _report(name: str, result: dict) -> None:
     print(f"{name}: {result['status']} {result.get('verdict', '')}" + (f"（{result['reason']}）" if "reason" in result else ""))
 
 
-def verify_target_claims() -> None:
-    """ターゲット主張を、スキーマにある検証済みの値で、2 段で Lean に判定させ、結果をターゲット主張のファイルに書く。検証器には問い合わせない。
+def judge_targets(record: dict, names: list[str], definitions: list[str], errors: dict[str, str]) -> tuple[dict, list[str]]:
+    """ターゲット主張（names）の定理の候補を、Theorems.lean の C の定理を引いて Lean に通す。結果と、Targets.lean の行（命題と、通った定理）を返す。
 
-    先に、宣言した主張ごとのターゲット主張を、スキーマの判定から作り直す。1 段目は、内容の式（content_result）。
+    definitions は、命題の前に置く行（2 段目の、文の条件の型と値）。"""
+    available = {name for name, variable in record["variables"].items() if "verified" in variable}
+    claims_by_id = {claim["id"]: claim for claim in record["claims"]}
+    head = lean_judge.TARGETS_HEADER + definitions + [claims_by_id[name]["proposition"] for name in names]
+    lines = lean_judge.target_candidates(record, available, set(names))
+    # 引く定理の公理も出させて、前提の判定を読む（C は証明し直さない）
+    text = "\n".join(head + lines + [f"#print axioms {name}" for name in lean_judge.cited_names()]) + "\n"
+    path = LEAN / "TargetCandidates.lean"
+    path.write_text(text, encoding="utf-8")
+    output = subprocess.run(["lake", "env", "lean", "-DmaxErrors=100000", path.name], cwd=LEAN, capture_output=True, text=True).stdout
+    path.unlink()
+    results = lean_judge.judge(record, lean_judge.read_axioms(output), errors, lean_judge.read_errors(output, text))
+    keep = {f"{name}_{'holds' if results[name]['verdict'] == '真' else 'fails'}" for name in names if "verdict" in results[name]}
+    return results, head + [line for line in lines if line.startswith("theorem ") and line.split()[1] in keep]
+
+
+def verify_target_claims() -> None:
+    """ターゲット主張を、スキーマの判定（C の定理）を引いて、2 段で Lean に判定させ、結果をターゲット主張のファイルに書く。検証器には問い合わせない。
+
+    Spec.lean、Values.lean、Theorems.lean は、スキーマ（本番の検証の出力）から書き、一度だけ組む。C は証明し直さない。
+    先に、宣言した主張ごとのターゲット主張を、スキーマの判定から作り直す。1 段目は、命題（content_result）。
     1 段目で真のものと、検証不能のもので、文（sentence）のあるものを、LLM に照らさせる（sentence_check。sentence_check_model があるとき）。
-    2 段目は、照らした文の条件（sentence_condition）を足した式（result）。文の無いものの result は、1 段目のまま。"""
+    2 段目は、照らした文の条件（sentence_condition）を足した式（result）。文の無いものの result は、1 段目のまま。
+    検証不能のものの文の条件は、Lean の式を持たないので、値だけを書く（論文に出すかは、その値で決める）。"""
     previous = json.loads(SCHEMA.read_text(encoding="utf-8"))
     schema_text = SCHEMA.read_text(encoding="utf-8")
     stored = json.loads(claims.TARGET_CLAIMS.read_text(encoding="utf-8"))
     results = {claim["id"]: claim["result"] for claim in previous["claims"] if "result" in claim}
-    stored["target_claims"] = target_claims.merged(stored["target_claims"], target_claims.declared_targets(claims.load_schema(), results))
+    record = claims.load_schema()
+    for name, variable in previous["variables"].items():
+        if "verified" in variable:
+            record["variables"][name]["verified"] = variable["verified"]
+    claims.write_spec(record)
+    lean_judge.write_values(record)
+    lean_judge.write_theorems(record, results, {name for name, variable in record["variables"].items() if "verified" in variable})
+    subprocess.run(["lake", "build", "Spec", "Values", "Theorems"], cwd=LEAN, check=True)
+    stored["target_claims"] = target_claims.merged(stored["target_claims"], target_claims.declared_targets(record, results))
     targets = stored["target_claims"]
     by_id = {target["id"]: target for target in targets}
     for target in targets:
         for key in ("proposition", "content_result", "result", "sentence_check", "sentence_condition"):
             target.pop(key, None)
-    record = _with_values(previous, targets)
-    errors = {name: "スキーマに、検証済みの値が無い" for name, variable in record["variables"].items() if "verified" not in variable}
-    judged, available = judge_with_lean(record, errors)
-    # スキーマの主張の判定は、スキーマの値から Lean が出し直す。スキーマに書いてある判定と違えば、スキーマの値か判定が、検証の出力のままでない
-    differing = [name for name, result in results.items() if (result["status"], result.get("verdict")) != (judged[name]["status"], judged[name].get("verdict"))]
-    if differing:
-        sys.exit(f"スキーマにある判定が、スキーマの値から Lean が出す判定と違う: {differing}")
-    propositions = {claim["id"]: claim["proposition"] for claim in record["claims"]}
     translated = [target for target in targets if "unverifiable" not in target]
+    names = [target["id"] for target in translated]
+    errors = {name: "スキーマに、検証済みの値が無い" for name, variable in record["variables"].items() if "verified" not in variable}
+    first = target_claims.with_target_claims(record, targets, {})
+    judged, lines = judge_targets(first, names, [], errors)
+    propositions = {claim["id"]: claim["proposition"] for claim in first["claims"]}
     for target in translated:
-        target["proposition"], target["content_result"] = propositions[target["id"]], judged[target["id"]]
-        target["result"] = judged[target["id"]]
+        target["proposition"], target["content_result"], target["result"] = propositions[target["id"]], judged[target["id"]], judged[target["id"]]
         _report(target["id"], target["content_result"])
     checked = [target for target in targets if "sentence" in target and ("unverifiable" in target or target["content_result"].get("verdict") == "真")]
     sentences_unchecked = False
     if "sentence_check_model" in stored and checked:
         try:
-            check = target_claims.check_sentences(previous, schema_text, checked, by_id, stored["sentence_check_model"])
+            check = target_claims.check_sentences(previous, schema_text, checked, stored["sentence_check_model"])
             stored["sentence_check"] = {key: check[key] for key in ("model", "instructionSha256", "responses")}
             for target in checked:
                 target["sentence_check"] = check["verdicts"][target["id"]]
@@ -152,24 +167,28 @@ def verify_target_claims() -> None:
         for target in checked:
             if "sentence_check" in target:
                 print(f"{target['id']} の文: {target['sentence_check']['verdict']} {target['sentence_check']['reason']}")
-    conditions = {target["id"]: target_claims.sentence_values(target, by_id) for target in checked
-                  if "unverifiable" not in target and "sentence_check" in target}
+    conditions = {target["id"]: target_claims.sentence_values(record, target) for target in checked if "sentence_check" in target}
+    for name in [name for name in conditions if "unverifiable" in by_id[name]]:
+        by_id[name]["sentence_condition"] = conditions.pop(name)
     if conditions:
-        record = _with_values(previous, targets, conditions)
-        judged, available = judge_with_lean(record, errors)
-        propositions = {claim["id"]: claim["proposition"] for claim in record["claims"]}
+        second = target_claims.with_target_claims(record, targets, conditions)
+        judged, lines = judge_targets(second, names, target_claims.sentence_definitions(conditions), errors)
+        propositions = {claim["id"]: claim["proposition"] for claim in second["claims"]}
         for name, condition in conditions.items():
             by_id[name] |= {"sentence_condition": condition, "proposition": propositions[name], "result": judged[name]}
             _report(f"{name}（文の条件つき）", judged[name])
-    lean_judge.write_theorems(record, judged, available)
+    (LEAN / "Targets.lean").write_text("\n".join(lines) + "\n", encoding="utf-8")
     claims.TARGET_CLAIMS.write_text(json.dumps(stored, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    if sentences_unchecked or any(target["result"]["status"] == "unverified" for target in translated):
+    # 判定の付かないターゲット主張（前提に、決まらない C があるもの）は、予想のまま。検証としての失敗は、文の照合が取れなかったときだけ
+    if sentences_unchecked:
         sys.exit(1)
 
 
-def verify_target_paper() -> None:
-    """ターゲット主張の論文のビルドの run を、その commit のファイルと照らし、論文全体の条件（TP01）を Lean に判定させ、結果を書く。"""
-    check = target_claims.paper_check(_repository())
+def verify_target_paper(verification_repository: str) -> None:
+    """ターゲット主張の論文のビルドの run を、その commit のファイルと照らし、論文全体の条件（TP01）を Lean に判定させ、結果を書く。
+
+    verification_repository は、本番の検証の run のあるリポジトリ（ふつうは、この研究のリポジトリ）。"""
+    check = target_claims.paper_check(_repository(), verification_repository)
     record = target_claims.paper_check_record(check, json.loads(SCHEMA.read_text(encoding="utf-8"))["axioms"])
     claims.write_spec(record)
     judged, _ = judge_with_lean(record, {})

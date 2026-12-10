@@ -10,6 +10,8 @@ LEAN = FORMAL / "lean"
 SCHEMA = FORMAL / "claims.json"
 # ターゲット主張は、宣言のファイルとは別に置く。宣言のファイルに足すと、宣言のチェックサム（HARKing の条件）が変わる
 TARGET_CLAIMS = FORMAL / "target_claims.json"
+# 宣言した主張（工程の C と、メインの主張）の番号
+DECLARED = re.compile(r"C\d+")
 LITERAL = {
     "String": lambda value: json.dumps(value, ensure_ascii=False),
     "Bool": lambda value: str(bool(value)).lower(),
@@ -100,6 +102,11 @@ def load_schema() -> dict:
     unused = [declaration["id"] for declaration in record["declarations"] if f"{declaration['id']}.value" not in used]
     if unused:
         raise ValueError(f"宣言が、どの claim にも使われていない: {unused}")
+    # C の真偽どうしに依存は無いので、メインの主張の前提は、ほかの C すべて（どれを入れるかを選ばせない）
+    main = record["main_claim"]
+    declared = sorted(name for name in claims if DECLARED.fullmatch(name) and name != main)
+    if sorted(claims[main].get("premises", [])) != declared:
+        raise ValueError(f"メインの主張 {main} の前提が、ほかの宣言した主張すべて（{declared}）と一致しない")
     return record
 
 

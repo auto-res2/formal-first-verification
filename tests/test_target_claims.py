@@ -21,19 +21,21 @@ def schema():
 
 def test_a_target_claim_is_its_premises_and_its_content_over_the_values_they_use():
     target = {"id": "T1", "premises": ["C1"], "content_proposition": "check.count = 3 ∧ other = \"check\"", "explanation": "C1 が成り立つ。"}
-    record = with_target_claims(schema(), [target])
+    record = with_target_claims(schema(), [target], {})
     added = record["claims"][-1]
     # 引数は、スキーマの変数の順。点の後ろの名前（count）と、頼る主張が使わない値（missing）は、引数にしない
     assert added["proposition"] == 'abbrev T1 (other : String) (check : Check) : Prop :=\n  C1 check ∧\n  (check.count = 3 ∧ other = "check")'
     assert record["lean_order"] == ["R1", "C1", "T1"]
-    lines = lean_judge.candidates(record, {"other", "check"})
-    assert "theorem T1_holds : T1 other check := ⟨C1_holds, by decide +kernel⟩" in lines
-    assert "theorem T1_fails : ¬ (T1 other check) := fun h => by first | exact (proved% C1_fails) h.1 | exact absurd h.2 (by decide +kernel)" in lines
+    # ターゲット主張の定理だけを書き、C1 の定理は、本番の検証のもの（Theorems.lean）を引く
+    assert lean_judge.target_candidates(record, {"other", "check"}, {"T1"}) == [
+        "theorem T1_holds : T1 other check := ⟨C1_holds, by decide +kernel⟩",
+        "theorem T1_fails : ¬ (T1 other check) := fun h => by first | exact (proved% C1_fails) h.1 | exact absurd h.2 (by decide +kernel)",
+        "#print axioms T1_holds", "#print axioms T1_fails"]
 
 
 def test_a_target_claim_over_a_value_the_schema_lacks_is_unverified():
     target = {"id": "T1", "premises": ["C1"], "content_proposition": "missing = 1", "explanation": ""}
-    record = with_target_claims(schema(), [target])
+    record = with_target_claims(schema(), [target], {})
     assert "theorem T1_holds" not in "\n".join(lean_judge.candidates(record, {"other", "check"}))
     results = lean_judge.judge(record, {"R1_holds": [], "C1_holds": []}, {"missing": "スキーマに、検証済みの値が無い"}, {})
     assert results["C1"]["verdict"] == "真"
@@ -43,7 +45,7 @@ def test_a_target_claim_over_a_value_the_schema_lacks_is_unverified():
 @pytest.mark.parametrize("target", [{"id": "C1", "premises": ["R1"]}, {"id": "T1", "premises": ["C9"]}, {"id": "T1"}])
 def test_a_target_claim_must_have_a_new_number_and_rely_on_claims_of_the_schema(target):
     with pytest.raises(ValueError):
-        with_target_claims(schema(), [target | {"explanation": ""}])
+        with_target_claims(schema(), [target | {"explanation": ""}], {})
 
 
 def judged_schema():
@@ -59,30 +61,36 @@ def judged_schema():
 
 
 def test_the_sentence_conditions_are_added_to_the_target_claim_in_the_second_stage():
-    target = {"id": "T1", "premises": ["C1"], "content_proposition": "check.count = 3", "explanation": "", "sentence": "数は 3 個である。",
+    target = {"id": "T1", "premises": ["C1"], "sentence": "数は \\schema{value:check.count} 個で、宣言は \\schema{declared:C1.count} 個である。",
               "sentence_check": {"verdict": "same", "reason": ""}}
-    condition = target_claims.sentence_values(target, {"T1": target})
-    assert condition == {"writtenNumbers": ["3"], "propositionNumbers": ["3"], "fidelity": "same"}
+    condition = target_claims.sentence_values(judged_schema(), target)
+    # 埋め込みは、変数の名前と、宣言の番号。C1 とその下の行が使うものだけを、埋め込んでよい
+    assert condition == {"writtenNumbers": [], "propositionNumbers": [], "embeddedValues": ["check", "C1"], "targetValues": ["C1", "check"],
+                         "sentenceCount": 1, "fidelity": "same"}
     record = with_target_claims(judged_schema(), [target], {"T1": condition})
     assert record["claims"][-1]["proposition"] == (
-        "abbrev T1 (check : Check) (sentenceT1 : SentenceCheck) : Prop :=\n  C1 check ∧\n  ((check.count = 3) ∧ "
-        "(∀ n ∈ sentenceT1.writtenNumbers, n ∈ sentenceT1.propositionNumbers) ∧ sentenceT1.fidelity = \"same\")")
-    assert "structure SentenceCheck where" in record["preamble"] and record["variables"]["sentenceT1"]["verified"] == {"value": condition}
-    assert "theorem T1_holds : T1 check sentenceT1 := ⟨C1_holds, by decide +kernel⟩" in lean_judge.candidates(record, {"check", "sentenceT1"})
+        "abbrev T1 (check : Check) (sentenceT1 : SentenceCheck) : Prop :=\n  C1 check ∧\n  ((∀ n ∈ sentenceT1.writtenNumbers, n ∈ sentenceT1.propositionNumbers) ∧ "
+        "(∀ v ∈ sentenceT1.embeddedValues, v ∈ sentenceT1.targetValues) ∧ sentenceT1.sentenceCount = 1 ∧ sentenceT1.fidelity = \"same\")")
+    assert record["variables"]["sentenceT1"]["verified"] == {"value": condition}
+    assert "theorem T1_holds : T1 check sentenceT1 := ⟨C1_holds, by decide +kernel⟩" in lean_judge.target_candidates(record, {"check", "sentenceT1"}, {"T1"})
+    # 文の条件の型と値は、スキーマ（Spec.lean）に足さず、ターゲット主張のファイル（Targets.lean）に置く
+    assert target_claims.sentence_definitions({"T1": condition})[1] == (
+        'def sentenceT1 : SentenceCheck := { writtenNumbers := [], propositionNumbers := [], embeddedValues := ["check", "C1"], '
+        'targetValues := ["C1", "check"], sentenceCount := 1, fidelity := "same" }')
 
 
-def test_a_negating_target_claim_says_the_negation_of_the_content_on_the_same_premises():
-    targets = [{"id": "T1", "premises": ["C1"], "content_proposition": "check.count = 4", "explanation": ""},
-               {"id": "T2", "negates": "T1", "explanation": ""}, {"id": "T3", "unverifiable": "値が取れない"}]
-    record = with_target_claims(schema(), targets)
-    assert record["claims"][-1]["proposition"] == "abbrev T2 (check : Check) : Prop :=\n  C1 check ∧\n  (¬ (check.count = 4))"
-    assert record["lean_order"][-2:] == ["T1", "T2"]
+@pytest.mark.parametrize("written", [{"id": "T1", "premises": ["C02"], "covers": "C02"}, {"id": "T1", "premises": ["C02"], "content_proposition": "count = 3"},
+                                     {"id": "T1", "negates": "TC02"}, {"id": "T1", "premises": ["L01"], "predicted": "C01"}, {"id": "T1", "premises": ["R1"]}])
+def test_a_target_claim_the_agent_writes_is_only_a_list_of_declared_claims(written):
+    with pytest.raises(ValueError):
+        target_claims.merged([written | {"sentence": "a"}], [{"id": "TC02", "covers": "C02", "premises": ["C02"], "explanation": "e"}])
 
 
 def declared_schema():
     """記録の条件の行（R1）、宣言と比べる行（R2）、値の取れない行（R3）、それらに頼る工程（C02、C03）と、値を比べるメインの主張（C01）。"""
     artifact, count, log = ({"name": name, "type": kind} for name, kind in (("artifact", "Artifact"), ("count", "ℕ"), ("log", "String")))
-    return {"claims": [{"id": "R1", "kind": "", "condition": "artifact への記録条件", "arguments": [artifact]},
+    return {"main_claim": "C01",
+            "claims": [{"id": "R1", "kind": "", "condition": "artifact への記録条件", "arguments": [artifact]},
                        {"id": "R2", "kind": "", "condition": "宣言一致の条件", "arguments": [{"name": "declared", "type": "ℕ"}, count],
                         "declared": {"declared": "C02.value"}},
                        {"id": "R3", "kind": "", "condition": "コードの条件", "arguments": [log]},
@@ -91,6 +99,7 @@ def declared_schema():
                        {"id": "C01", "kind": "derived", "premises": ["C02", "C03"], "comparison": True, "arguments": [artifact, count, log],
                         "explanation": "メイン。", "proposition": "abbrev C01 (artifact : Artifact) (count : ℕ) (log : String) : Prop :=\n"
                                                                 "  C02 artifact\n    count ∧\n  C03 log ∧\n  count < 5"},
+                       {"id": "L01", "kind": "derived", "premises": ["R1"], "arguments": [artifact], "explanation": "宣言。"},
                        {"id": "P01", "kind": "derived", "premises": ["C01"], "arguments": [], "explanation": "論文。"}]}
 
 
@@ -99,14 +108,34 @@ def test_a_target_claim_is_made_for_each_declared_claim_from_its_verdict():
     results = {"R1": true, "R2": false, "R3": {"status": "unverified", "reason": "値が取れない: log（ブランチが無い）"},
                "C02": false, "C03": {"status": "unverified", "reason": "値が取れない: log（ブランチが無い）"}, "C01": false}
     made = target_claims.declared_targets(declared_schema(), results)
-    # 偽の工程は、記録の条件に頼って、偽の行の否定を言う。メインの主張は、偽の工程をたどる
+    # 偽の工程は、記録の条件に頼って、偽の行の否定を言う。メインの主張は、前提に真でない C があれば、勝ち負けを言わず、予想だけ
     assert made == [{"id": "TC02", "covers": "C02", "premises": ["R1"], "content_proposition": "¬ (R2 C02.value count)", "explanation": "C02 の宣言と違った所"},
                     {"id": "TC03", "covers": "C03", "unverifiable": "C03 は 値が取れない（log）"},
-                    {"id": "TC01", "covers": "C01", "premises": ["R1"], "content_proposition": "¬ (R2 C02.value count)", "explanation": "C01 の宣言と違った所"}]
-    # 工程がすべて真で、値の比較が偽なら、比較の否定。真の工程は、その工程に頼るだけ
+                    {"id": "TC01", "covers": "C01", "premises": ["L01"], "predicted": "C01", "explanation": "C01 は、実験の前に宣言した予想"}]
+    # 前提が決まらないだけでも、予想だけ（決まらない C を外して、比較の否定を言わない）
+    made = target_claims.declared_targets(declared_schema(), {"R1": true, "R2": true, "C02": true, "C03": results["C03"], "C01": false})
+    assert made[2] == {"id": "TC01", "covers": "C01", "premises": ["L01"], "predicted": "C01", "explanation": "C01 は、実験の前に宣言した予想"}
+    # 工程がすべて真で、値の比較が偽なら、同じ前提と、比較の否定。真の工程は、その工程に頼るだけ
     made = target_claims.declared_targets(declared_schema(), {"R1": true, "R2": true, "R3": true, "C02": true, "C03": true, "C01": false})
     assert made[0] == {"id": "TC02", "covers": "C02", "premises": ["C02"], "explanation": "数える工程。"}
-    assert made[2] == {"id": "TC01", "covers": "C01", "premises": ["C02", "C03"], "content_proposition": "¬ (count < 5)", "explanation": "C01 の宣言と違った所"}
+    assert made[2] == {"id": "TC01", "covers": "C01", "premises": ["C02", "C03"], "content_proposition": "¬ (count < 5)",
+                       "explanation": "C01 の値の比較が成り立たない"}
+    made = target_claims.declared_targets(declared_schema(), {"R1": true, "R2": true, "R3": true, "C02": true, "C03": true, "C01": true})
+    assert made[2] == {"id": "TC01", "covers": "C01", "premises": ["C01"], "explanation": "メイン。"}
+
+
+def test_a_sentence_may_embed_only_the_values_and_declarations_of_its_claims():
+    record = declared_schema() | {"variables": {"artifact": {"type": "Artifact"}, "count": {"type": "ℕ"}, "log": {"type": "String"}}}
+    record["claims"][5]["proposition"] = record["claims"][5]["proposition"].replace("count < 5", "count < C02.value")
+    sentence = {"sentence": "数は \\schema{value:count} で、上限は \\schema{declared:C02.limit} だった。", "sentence_check": {"verdict": "same", "reason": ""}}
+    over_c02 = target_claims.sentence_values(record, {"id": "T1", "premises": ["C02"]} | sentence)
+    assert over_c02["embeddedValues"] == ["count", "C02"] and over_c02["targetValues"] == ["C02", "artifact", "count"]
+    assert target_claims.passes(over_c02)
+    # 予想の文は、予想した主張の比較の宣言（C02）は書けるが、測った値（count）は書けない
+    prediction = target_claims.sentence_values(record, {"id": "TC01", "premises": ["L01"], "predicted": "C01"} | sentence)
+    assert prediction["targetValues"] == ["C02", "artifact"] and not target_claims.passes(prediction)
+    # 文は 1 つだけ
+    assert not target_claims.passes(over_c02 | {"sentenceCount": 2})
 
 
 def test_the_made_target_claims_keep_the_sentences_the_agent_wrote():
@@ -130,8 +159,7 @@ def test_the_sentences_are_shown_to_the_judge_with_their_propositions_and_values
         return json.dumps({name: {"verdict": "same", "reason": ""} for name in ("T1", "TC1", "TC2", "TC3")})
 
     monkeypatch.setattr(target_claims.llm_judge, "_answer", answer)
-    check = target_claims.check_sentences(record, json.dumps(record, ensure_ascii=False, indent=2), targets,
-                                          {target["id"]: target for target in targets}, "rikyu/model")
+    check = target_claims.check_sentences(record, json.dumps(record, ensure_ascii=False, indent=2), targets, "rikyu/model")
     question = asked["question"]
     assert "Proposition (Lean 4):\ncheck.count = 3" in question and "- check : Check, 数えた結果, {\"count\": 3}" in question
     # 埋め込みは値に、TeX の逃がしは元の字にして見せる
@@ -146,6 +174,16 @@ def test_the_sentences_are_shown_to_the_judge_with_their_propositions_and_values
     assert covered.startswith("Target claim TC3 (translation)") and "abbrev C1 (check : Check)" in covered and "Declaration C1" in covered
 
 
+def test_a_prediction_is_shown_to_the_judge_as_the_declared_main_claim():
+    record = judged_schema()
+    record["claims"][1]["proposition"] += " ∧\n  check.count < 5"
+    target = {"id": "TC1", "covers": "C1", "premises": ["L01"], "predicted": "C1", "sentence": "数は 5 より少なくなると予想した。"}
+    question = target_claims.sentence_question(record, json.dumps(record), [target])
+    shown = question[question.index("Target claim TC1"):]
+    assert shown.startswith("Target claim TC1 (prediction)\nProposition (Lean 4):\nabbrev C1 (check : Check)") and "- check : Check, 数えた結果" in shown
+    assert 'A target claim of kind "prediction"' in target_claims.SENTENCE_INSTRUCTION
+
+
 def test_the_sentences_are_asked_in_groups_short_enough_for_the_judge(monkeypatch):
     record = judged_schema()
     targets = [{"id": f"T{n}", "content_proposition": "check.count = 3", "sentence": "数は 3 個である。"} for n in range(3)]
@@ -157,10 +195,16 @@ def test_the_sentences_are_asked_in_groups_short_enough_for_the_judge(monkeypatc
         return json.dumps({name: {"verdict": "same", "reason": ""} for name in names})
 
     monkeypatch.setattr(target_claims.llm_judge, "_answer", answer)
-    one = len(target_claims.sentence_question(record, json.dumps(record), targets[:1], {}))
+    one = len(target_claims.sentence_question(record, json.dumps(record), targets[:1]))
     monkeypatch.setattr(target_claims, "SENTENCE_QUESTION_LENGTH", one + 10)
-    check = target_claims.check_sentences(record, json.dumps(record), targets, {}, "rikyu/model")
+    check = target_claims.check_sentences(record, json.dumps(record), targets, "rikyu/model")
     assert len(asked) == 3 and len(check["responses"]) == 3 and set(check["verdicts"]) == {"T0", "T1", "T2"}
+
+
+def condition(written=(), proposition=(), fidelity="same", count=1):
+    """文の条件の値。埋め込みは無い。"""
+    return {"writtenNumbers": list(written), "propositionNumbers": list(proposition), "embeddedValues": [], "targetValues": [], "sentenceCount": count,
+            "fidelity": fidelity}
 
 
 def test_the_paper_has_true_and_unverifiable_sentences_and_the_review_view_links_them_to_their_trees():
@@ -170,12 +214,14 @@ def test_the_paper_has_true_and_unverifiable_sentences_and_the_review_view_links
     stored = {"paper": {"title": "題", "sections": [{"heading": "設定", "targets": ["T1", "T2", "T3", "T4"]}, {"heading": "結果", "targets": ["T5"]}]},
               "target_claims": [
                   {"id": "T1", "premises": ["C1"], "content_proposition": "check.count = 3", "sentence": "数は 3 個である。", "content_result": true,
-                   "result": true, "sentence_check": same, "sentence_condition": {"writtenNumbers": ["3"], "propositionNumbers": ["3"], "fidelity": "same"}},
+                   "result": true, "sentence_check": same, "sentence_condition": condition(["3"], ["3"])},
                   {"id": "T2", "premises": ["C1"], "content_proposition": "check.count = 3", "sentence": "数は 3 個で、増えた。", "content_result": true,
                    "result": false, "sentence_check": {"verdict": "different", "reason": "増えたとは言っていない"},
-                   "sentence_condition": {"writtenNumbers": ["3"], "propositionNumbers": ["3"], "fidelity": "different"}},
-                  {"id": "T3", "unverifiable": "C2 は 値が取れない（log）", "sentence": "ログは確かめられない。", "sentence_check": same},
-                  {"id": "T4", "unverifiable": "C3 は 値が取れない（log）", "sentence": "5 回試した。", "sentence_check": same},
+                   "sentence_condition": condition(["3"], ["3"], "different")},
+                  {"id": "T3", "unverifiable": "C2 は 値が取れない（log）", "sentence": "ログは確かめられない。", "sentence_check": same,
+                   "sentence_condition": condition()},
+                  {"id": "T4", "unverifiable": "C3 は 値が取れない（log）", "sentence": "5 回試した。", "sentence_check": same,
+                   "sentence_condition": condition(["5"])},
                   {"id": "T5", "premises": ["C1"], "content_proposition": "check.count = 4", "content_result": false, "result": false},
                   {"id": "T6", "premises": ["C1"], "explanation": "", "content_result": true, "result": true}]}
     main, review = target_claims.paper_sources(record, stored)
@@ -186,12 +232,14 @@ def test_the_paper_has_true_and_unverifiable_sentences_and_the_review_view_links
     assert "数は 3 個である。\\textsuperscript{\\hyperlink{tree-T1}{1}}" in review
     assert "\\textcolor{unbackedsentence}{ログは確かめられない。\\textsuperscript{2}（T3。検証不能: C2 は 値が取れない（log））}" in review
     tree = review[review.index("\\hypertarget{tree-T1}"):review.index("論文に出さなかった")]
-    assert tree.index("内容の式 \\texttt{check.count = 3}") < tree.index("文の条件: 埋め込み以外の数 3（内容の式に出る数だけ）、文の照合 same") < tree.index(
+    assert tree.index("内容の式 \\texttt{check.count = 3}") < tree.index(
+        "文の条件: 埋め込み以外の数 3（内容の式に出る数だけ）、埋め込み なし（命題の C の値だけ）、文の数 1、文の照合 same") < tree.index(
         "C1 真: 数える工程。") < tree.index("R1 真: 数えた数は")
     assert "\\hangindent=3.0em\\hspace*{1.5em}C1 真" in tree
     excluded = review[review.index("論文に出さなかった"):]
-    assert "T2: 文の条件が通らない。埋め込み以外の数: 3。文の照合: different（増えたとは言っていない）" in excluded
-    assert "T4: 埋め込み以外の数: 5。文の照合: same" in excluded and "T5: Lean: 偽" in excluded and "T6: 論文の並びに無い" in excluded
+    assert "T2: 文の条件が通らない。埋め込み以外の数: 3。命題の C の値でない埋め込み: なし。文の数: 1。文の照合: different（増えたとは言っていない）" in excluded
+    assert "T4: 埋め込み以外の数: 5。命題の C の値でない埋め込み: なし。文の数: 1。文の照合: same" in excluded
+    assert "T5: Lean: 偽" in excluded and "T6: 論文の並びに無い" in excluded
 
 
 def test_the_paper_wide_condition_is_a_lean_row_over_the_check_of_the_built_paper():
@@ -202,17 +250,18 @@ def test_the_paper_wide_condition_is_a_lean_row_over_the_check_of_the_built_pape
 
 
 def test_the_history_gives_every_target_claim_that_was_judged_and_every_one_whose_content_was_false(tmp_path, monkeypatch):
+    """C の一覧だけのもの（T3）の偽は、数えない。"""
     monkeypatch.chdir(tmp_path)
     git = lambda *arguments: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *arguments], check=True, capture_output=True)
     git("init", "-q")
     path = tmp_path / "formal" / "target_claims.json"
     path.parent.mkdir()
-    for targets in ([{"id": "T1", "content_result": {"verdict": "偽"}}, {"id": "T2"}],
-                    [{"id": "T2", "content_result": {"verdict": "真"}}, {"id": "T3"}]):
+    for targets in ([{"id": "T1", "content_proposition": "x = 1", "content_result": {"verdict": "偽"}}, {"id": "T2"}],
+                    [{"id": "T2", "content_result": {"verdict": "真"}}, {"id": "T3", "premises": ["C02"], "content_result": {"verdict": "偽"}}]):
         path.write_text(json.dumps({"target_claims": targets}))
         git("add", ".")
         git("commit", "-q", "-m", "x")
-    assert target_claims.judged_history("HEAD") == ({"T1", "T2"}, {"T1"})
+    assert target_claims.judged_history("HEAD") == ({"T1", "T2", "T3"}, {"T1"})
 
 
 def test_the_abstract_repeats_sentences_with_one_tree_and_the_references_follow_the_body():
@@ -220,8 +269,7 @@ def test_the_abstract_repeats_sentences_with_one_tree_and_the_references_follow_
     true, same = {"status": "verified", "verdict": "真", "axioms": []}, {"verdict": "same", "reason": ""}
     stored = {"paper": {"title": "題", "abstract": ["T1"], "sections": [{"heading": "設定", "targets": ["T1"]}], "references": ["文献 A"]},
               "target_claims": [{"id": "T1", "premises": ["C1"], "content_proposition": "check.count = 3", "sentence": "数は 3 個である。",
-                                 "content_result": true, "result": true, "sentence_check": same,
-                                 "sentence_condition": {"writtenNumbers": ["3"], "propositionNumbers": ["3"], "fidelity": "same"}}]}
+                                 "content_result": true, "result": true, "sentence_check": same, "sentence_condition": condition(["3"], ["3"])}]}
     main, review = target_claims.paper_sources(record, stored)
     assert ("\\begin{document}\n\\begin{abstract}\n数は 3 個である。\n\\end{abstract}\n\\maketitle\n\n\\section{設定}\n数は 3 個である。\n\n"
             "\\begin{thebibliography}{9}\n\\bibitem{r1} 文献 A\n\\end{thebibliography}") in main
