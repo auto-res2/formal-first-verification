@@ -123,9 +123,9 @@ def verify_target_claims() -> None:
 
     Spec.lean、Values.lean、Theorems.lean は、スキーマ（本番の検証の出力）から書き、一度だけ組む。C は証明し直さない。
     先に、宣言した主張ごとのターゲット主張を、スキーマの判定から作り直す。1 段目は、命題（content_result）。
-    1 段目で真のものと、検証不能のもので、文（sentence）のあるものを、LLM に照らさせる（sentence_check。sentence_check_model があるとき）。
-    2 段目は、照らした文の条件（sentence_condition）を足した式（result）。文の無いものの result は、1 段目のまま。
-    検証不能のものの文の条件は、Lean の式を持たないので、値だけを書く（論文に出すかは、その値で決める）。"""
+    文（sentence）のあるものを、LLM に照らさせる（sentence_check。sentence_check_model があるとき）。1 段目が偽のものは、否定として照らす。
+    2 段目は、1 段目が真のものに、照らした文の条件（sentence_condition）を足した式（result）。ほかの result は、1 段目のまま。
+    1 段目が真でないもの（偽、決まらない）の文の条件は、2 段目の式が真にならないので、値だけを書く（論文に出すかは、その値で決める）。"""
     previous = json.loads(SCHEMA.read_text(encoding="utf-8"))
     schema_text = SCHEMA.read_text(encoding="utf-8")
     stored = json.loads(claims.TARGET_CLAIMS.read_text(encoding="utf-8"))
@@ -144,16 +144,15 @@ def verify_target_claims() -> None:
     for target in targets:
         for key in ("proposition", "content_result", "result", "sentence_check", "sentence_condition"):
             target.pop(key, None)
-    translated = [target for target in targets if "unverifiable" not in target]
-    names = [target["id"] for target in translated]
+    names = [target["id"] for target in targets]
     errors = {name: "スキーマに、検証済みの値が無い" for name, variable in record["variables"].items() if "verified" not in variable}
     first = target_claims.with_target_claims(record, targets, {})
     judged, lines = judge_targets(first, names, [], errors)
     propositions = {claim["id"]: claim["proposition"] for claim in first["claims"]}
-    for target in translated:
+    for target in targets:
         target["proposition"], target["content_result"], target["result"] = propositions[target["id"]], judged[target["id"]], judged[target["id"]]
         _report(target["id"], target["content_result"])
-    checked = [target for target in targets if "sentence" in target and ("unverifiable" in target or target["content_result"].get("verdict") == "真")]
+    checked = [target for target in targets if "sentence" in target]
     sentences_unchecked = False
     if "sentence_check_model" in stored and checked:
         try:
@@ -168,7 +167,7 @@ def verify_target_claims() -> None:
             if "sentence_check" in target:
                 print(f"{target['id']} の文: {target['sentence_check']['verdict']} {target['sentence_check']['reason']}")
     conditions = {target["id"]: target_claims.sentence_values(record, target) for target in checked if "sentence_check" in target}
-    for name in [name for name in conditions if "unverifiable" in by_id[name]]:
+    for name in [name for name in conditions if by_id[name]["content_result"].get("verdict") != "真"]:
         by_id[name]["sentence_condition"] = conditions.pop(name)
     if conditions:
         second = target_claims.with_target_claims(record, targets, conditions)
@@ -179,7 +178,7 @@ def verify_target_claims() -> None:
             _report(f"{name}（文の条件つき）", judged[name])
     (LEAN / "Targets.lean").write_text("\n".join(lines) + "\n", encoding="utf-8")
     claims.TARGET_CLAIMS.write_text(json.dumps(stored, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    # 判定の付かないターゲット主張（前提に、決まらない C があるもの）は、予想のまま。検証としての失敗は、文の照合が取れなかったときだけ
+    # 判定の決まらないターゲット主張（前提に、決まらない C があるもの）も、文を持つ（論文では赤）。検証としての失敗は、文の照合が取れなかったときだけ
     if sentences_unchecked:
         sys.exit(1)
 

@@ -80,8 +80,10 @@ def test_the_sentence_conditions_are_added_to_the_target_claim_in_the_second_sta
 
 
 @pytest.mark.parametrize("written", [{"id": "T1", "premises": ["C02"], "covers": "C02"}, {"id": "T1", "premises": ["C02"], "content_proposition": "count = 3"},
-                                     {"id": "T1", "negates": "TC02"}, {"id": "T1", "premises": ["L01"], "predicted": "C01"}, {"id": "T1", "premises": ["R1"]}])
+                                     {"id": "T1", "negates": "TC02"}, {"id": "T1", "premises": ["L01"], "predicted": "C01"}, {"id": "T1", "premises": ["R1"]},
+                                     {"id": "T1", "unverifiable": "研究の動機"}, {"id": "T1", "premises": []}])
 def test_a_target_claim_the_agent_writes_is_only_a_list_of_declared_claims(written):
+    """C の無いターゲット主張（検証不能の文だけのものを含む）は、作れない。"""
     with pytest.raises(ValueError):
         target_claims.merged([written | {"sentence": "a"}], [{"id": "TC02", "covers": "C02", "premises": ["C02"], "explanation": "e"}])
 
@@ -108,13 +110,14 @@ def test_a_target_claim_is_made_for_each_declared_claim_from_its_verdict():
     results = {"R1": true, "R2": false, "R3": {"status": "unverified", "reason": "値が取れない: log（ブランチが無い）"},
                "C02": false, "C03": {"status": "unverified", "reason": "値が取れない: log（ブランチが無い）"}, "C01": false}
     made = target_claims.declared_targets(declared_schema(), results)
-    # 偽の工程は、記録の条件に頼って、偽の行の否定を言う。メインの主張は、前提に真でない C があれば、勝ち負けを言わず、予想だけ
+    # 偽の工程は、記録の条件に頼って、偽の行の否定を言う。判定の決まらない工程も、その工程だけに頼る（C の無い T は作らない）。
+    # メインの主張は、前提に真でない C があれば、その主張だけに頼る（偽の T）
     assert made == [{"id": "TC02", "covers": "C02", "premises": ["R1"], "content_proposition": "¬ (R2 C02.value count)", "explanation": "C02 の宣言と違った所"},
-                    {"id": "TC03", "covers": "C03", "unverifiable": "C03 は 値が取れない（log）"},
-                    {"id": "TC01", "covers": "C01", "premises": ["L01"], "predicted": "C01", "explanation": "C01 は、実験の前に宣言した予想"}]
-    # 前提が決まらないだけでも、予想だけ（決まらない C を外して、比較の否定を言わない）
+                    {"id": "TC03", "covers": "C03", "premises": ["C03"], "explanation": "ログを見る工程。"},
+                    {"id": "TC01", "covers": "C01", "premises": ["C01"], "explanation": "メイン。"}]
+    # 前提が決まらないだけでも、同じ（決まらない C を外して、比較の否定を言わない）
     made = target_claims.declared_targets(declared_schema(), {"R1": true, "R2": true, "C02": true, "C03": results["C03"], "C01": false})
-    assert made[2] == {"id": "TC01", "covers": "C01", "premises": ["L01"], "predicted": "C01", "explanation": "C01 は、実験の前に宣言した予想"}
+    assert made[2] == {"id": "TC01", "covers": "C01", "premises": ["C01"], "explanation": "メイン。"}
     # 工程がすべて真で、値の比較が偽なら、同じ前提と、比較の否定。真の工程は、その工程に頼るだけ
     made = target_claims.declared_targets(declared_schema(), {"R1": true, "R2": true, "R3": true, "C02": true, "C03": true, "C01": false})
     assert made[0] == {"id": "TC02", "covers": "C02", "premises": ["C02"], "explanation": "数える工程。"}
@@ -131,27 +134,28 @@ def test_a_sentence_may_embed_only_the_values_and_declarations_of_its_claims():
     over_c02 = target_claims.sentence_values(record, {"id": "T1", "premises": ["C02"]} | sentence)
     assert over_c02["embeddedValues"] == ["count", "C02"] and over_c02["targetValues"] == ["C02", "artifact", "count"]
     assert target_claims.passes(over_c02)
-    # 予想の文は、予想した主張の比較の宣言（C02）は書けるが、測った値（count）は書けない
-    prediction = target_claims.sentence_values(record, {"id": "TC01", "premises": ["L01"], "predicted": "C01"} | sentence)
-    assert prediction["targetValues"] == ["C02", "artifact"] and not target_claims.passes(prediction)
+    # 頼らない主張の値は書けない
+    over_c03 = target_claims.sentence_values(record, {"id": "T2", "premises": ["C03"]} | sentence)
+    assert over_c03["targetValues"] == ["log"] and not target_claims.passes(over_c03)
     # 文は 1 つだけ
     assert not target_claims.passes(over_c02 | {"sentenceCount": 2})
 
 
 def test_the_made_target_claims_keep_the_sentences_the_agent_wrote():
     written = [{"id": "T1", "premises": ["C02"], "explanation": "", "sentence": "a"},
-               {"id": "TC02", "unverifiable": "前の理由", "sentence": "b", "result": {}}]
-    made = [{"id": "TC02", "covers": "C02", "premises": ["C02"], "explanation": "e"}, {"id": "TC03", "covers": "C03", "unverifiable": "r"}]
+               {"id": "TC02", "content_proposition": "前の式", "sentence": "b", "result": {}}]
+    made = [{"id": "TC02", "covers": "C02", "premises": ["C02"], "explanation": "e"}, {"id": "TC03", "covers": "C03", "premises": ["C03"], "explanation": "r"}]
     assert target_claims.merged(written, made) == [written[0], {"id": "TC02", "sentence": "b", "result": {}, "covers": "C02", "premises": ["C02"],
                                                                 "explanation": "e"}, made[1]]
 
 
 def test_the_sentences_are_shown_to_the_judge_with_their_propositions_and_values(monkeypatch):
     record = judged_schema()
-    targets = [{"id": "T1", "content_proposition": "check.count = 3", "sentence": "数は \\schema{value:check.count} 個で、x\\_1 である。"},
-               {"id": "TC1", "premises": ["C1"], "sentence": "数は、宣言のとおり \\schema{value:check.count} 個だった。"},
-               {"id": "TC2", "unverifiable": "C2 は 値が取れない（log）", "sentence": "ログは確かめられない。"},
-               {"id": "TC3", "covers": "C1", "unverifiable": "C1 は 値が取れない（log）", "sentence": "数は、事前に決めたとおりだった。"}]
+    true, false, unverified = {"verdict": "真"}, {"verdict": "偽"}, {"status": "unverified", "reason": "値が取れない: log"}
+    targets = [{"id": "T1", "content_proposition": "check.count = 3", "sentence": "数は \\schema{value:check.count} 個で、x\\_1 である。", "content_result": true},
+               {"id": "TC1", "premises": ["C1"], "sentence": "数は、宣言のとおり \\schema{value:check.count} 個だった。", "content_result": true},
+               {"id": "TC2", "premises": ["C1"], "sentence": "数は、宣言のとおりではなかった。", "content_result": false},
+               {"id": "TC3", "premises": ["C1"], "sentence": "数は、事前に決めたとおりだった。", "content_result": unverified}]
     asked = {}
 
     def answer(model, instruction, question):
@@ -168,26 +172,18 @@ def test_the_sentences_are_shown_to_the_judge_with_their_propositions_and_values
     shown = question[question.index("Target claim TC1"):question.index("Target claim TC2")]
     assert "abbrev C1 (check : Check)" in shown and "abbrev R1 (declared" in shown and "Declaration C1 (Lean 4):\ndef C1.value" in shown
     assert "- check : Check, 数えた結果" in shown
-    assert "Target claim TC2 (unverifiable: C2 は 値が取れない（log）)\nSentence: ログは確かめられない。" in question
     assert check["verdicts"]["TC2"] == {"verdict": "same", "reason": ""} and len(check["instructionSha256"]) == 64
-    # 宣言した主張ごとの検証不能のものは、覆う主張の式を直した文として照らす
-    covered = question[question.index("Target claim TC3"):]
-    assert covered.startswith("Target claim TC3 (translation)") and "abbrev C1 (check : Check)" in covered and "Declaration C1" in covered
-
-
-def test_a_prediction_is_shown_to_the_judge_as_the_declared_main_claim():
-    record = judged_schema()
-    record["claims"][1]["proposition"] += " ∧\n  check.count < 5"
-    target = {"id": "TC1", "covers": "C1", "premises": ["L01"], "predicted": "C1", "sentence": "数は 5 より少なくなると予想した。"}
-    question = target_claims.sentence_question(record, json.dumps(record), [target])
-    shown = question[question.index("Target claim TC1"):]
-    assert shown.startswith("Target claim TC1 (prediction)\nProposition (Lean 4):\nabbrev C1 (check : Check)") and "- check : Check, 数えた結果" in shown
-    assert 'A target claim of kind "prediction"' in target_claims.SENTENCE_INSTRUCTION
+    # 偽のものは、命題の否定として照らす。判定の決まらないものは、真のものと同じく、命題を直した文として照らす
+    negated = question[question.index("Target claim TC2"):question.index("Target claim TC3")]
+    assert negated.startswith("Target claim TC2 (negation)\nProposition (Lean 4):\n") and "abbrev C1 (check : Check)" in negated
+    assert 'A target claim of kind "negation"' in target_claims.SENTENCE_INSTRUCTION
+    undetermined = question[question.index("Target claim TC3"):]
+    assert undetermined.startswith("Target claim TC3 (translation)") and "abbrev C1 (check : Check)" in undetermined and "Declaration C1" in undetermined
 
 
 def test_the_sentences_are_asked_in_groups_short_enough_for_the_judge(monkeypatch):
     record = judged_schema()
-    targets = [{"id": f"T{n}", "content_proposition": "check.count = 3", "sentence": "数は 3 個である。"} for n in range(3)]
+    targets = [{"id": f"T{n}", "content_proposition": "check.count = 3", "sentence": "数は 3 個である。", "content_result": {"verdict": "真"}} for n in range(3)]
     asked = []
 
     def answer(model, instruction, question):
@@ -208,39 +204,44 @@ def condition(written=(), proposition=(), fidelity="same", count=1):
             "fidelity": fidelity}
 
 
-def test_the_paper_has_true_and_unverifiable_sentences_and_the_review_view_links_them_to_their_trees():
+def test_the_paper_has_true_false_and_undetermined_sentences_and_the_review_view_links_them_to_their_trees():
     record = judged_schema()
     true, false, same = ({"status": "verified", "verdict": "真", "axioms": []}, {"status": "verified", "verdict": "偽", "axioms": []},
                          {"verdict": "same", "reason": ""})
-    stored = {"paper": {"title": "題", "sections": [{"heading": "設定", "targets": ["T1", "T2", "T3", "T4"]}, {"heading": "結果", "targets": ["T5"]}]},
+    unverified = {"status": "unverified", "reason": "値が取れない: log（ブランチが無い）"}
+    stored = {"paper": {"title": "題", "sections": [{"heading": "設定", "targets": ["T1", "T2", "T3", "T4"]}, {"heading": "結果", "targets": ["T5", "T7"]}]},
               "target_claims": [
                   {"id": "T1", "premises": ["C1"], "content_proposition": "check.count = 3", "sentence": "数は 3 個である。", "content_result": true,
                    "result": true, "sentence_check": same, "sentence_condition": condition(["3"], ["3"])},
                   {"id": "T2", "premises": ["C1"], "content_proposition": "check.count = 3", "sentence": "数は 3 個で、増えた。", "content_result": true,
                    "result": false, "sentence_check": {"verdict": "different", "reason": "増えたとは言っていない"},
                    "sentence_condition": condition(["3"], ["3"], "different")},
-                  {"id": "T3", "unverifiable": "C2 は 値が取れない（log）", "sentence": "ログは確かめられない。", "sentence_check": same,
-                   "sentence_condition": condition()},
-                  {"id": "T4", "unverifiable": "C3 は 値が取れない（log）", "sentence": "5 回試した。", "sentence_check": same,
+                  {"id": "T3", "premises": ["C1"], "sentence": "ログは確かめられない。", "content_result": unverified, "result": unverified,
+                   "sentence_check": same, "sentence_condition": condition()},
+                  {"id": "T4", "premises": ["C1"], "sentence": "5 回試した。", "content_result": unverified, "result": unverified, "sentence_check": same,
                    "sentence_condition": condition(["5"])},
-                  {"id": "T5", "premises": ["C1"], "content_proposition": "check.count = 4", "content_result": false, "result": false},
-                  {"id": "T6", "premises": ["C1"], "explanation": "", "content_result": true, "result": true}]}
+                  {"id": "T5", "premises": ["C1"], "content_proposition": "check.count = 4", "sentence": "数は 4 個ではなかった。", "content_result": false,
+                   "result": false, "sentence_check": same, "sentence_condition": condition(["4"], ["4"])},
+                  {"id": "T6", "premises": ["C1"], "explanation": "", "content_result": true, "result": true},
+                  {"id": "T7", "premises": ["C1"], "content_result": true, "result": true}]}
     main, review = target_claims.paper_sources(record, stored)
-    # 論文: 真の文と、検証不能の文。色も、判定も書かない。出す文の無い節は、見出しも出さない
-    assert "\\section{設定}\n数は 3 個である。\nログは確かめられない。\n\n\\end{document}" in main and "結果" not in main and "color" not in main
-    assert "\\jtitle{題}" in main and "\\input{values}" in main
-    # 開発用の版: 真の文は、番号からツリーへ。検証不能の文は、赤で、理由付き
+    # 論文: 文の条件を満たす文は、判定によらず出す。色も、判定も書かない
+    assert "\\section{設定}\n数は 3 個である。\nログは確かめられない。\n\\section{結果}\n数は 4 個ではなかった。\n\n\\end{document}" in main
+    assert "\\jtitle{題}" in main and "\\input{values}" in main and "color" not in main
+    # 開発用の版: どの文も、番号からツリーへ。判定の決まらない文は赤、偽の文は青で、判定付き
     assert "数は 3 個である。\\textsuperscript{\\hyperlink{tree-T1}{1}}" in review
-    assert "\\textcolor{unbackedsentence}{ログは確かめられない。\\textsuperscript{2}（T3。検証不能: C2 は 値が取れない（log））}" in review
-    tree = review[review.index("\\hypertarget{tree-T1}"):review.index("論文に出さなかった")]
+    assert "\\textcolor{unbackedsentence}{ログは確かめられない。\\textsuperscript{\\hyperlink{tree-T3}{2}}（T3。値が取れない: log（ブランチが無い））}" in review
+    assert "\\textcolor{falsesentence}{数は 4 個ではなかった。\\textsuperscript{\\hyperlink{tree-T5}{3}}（T5。偽）}" in review
+    assert "T3 値が取れない: 頼る主張の判定が決まらない" in review and "T5 偽: 内容の式 \\texttt{check.count = 4}" in review
+    tree = review[review.index("\\hypertarget{tree-T1}"):review.index("\\hypertarget{tree-T3}")]
     assert tree.index("内容の式 \\texttt{check.count = 3}") < tree.index(
         "文の条件: 埋め込み以外の数 3（内容の式に出る数だけ）、埋め込み なし（命題の C の値だけ）、文の数 1、文の照合 same") < tree.index(
         "C1 真: 数える工程。") < tree.index("R1 真: 数えた数は")
     assert "\\hangindent=3.0em\\hspace*{1.5em}C1 真" in tree
     excluded = review[review.index("論文に出さなかった"):]
     assert "T2: 文の条件が通らない。埋め込み以外の数: 3。命題の C の値でない埋め込み: なし。文の数: 1。文の照合: different（増えたとは言っていない）" in excluded
-    assert "T4: 埋め込み以外の数: 5。命題の C の値でない埋め込み: なし。文の数: 1。文の照合: same" in excluded
-    assert "T5: Lean: 偽" in excluded and "T6: 論文の並びに無い" in excluded
+    assert "T4: 文の条件が通らない。埋め込み以外の数: 5。命題の C の値でない埋め込み: なし。文の数: 1。文の照合: same" in excluded
+    assert "T7: 文が無い" in excluded and "T6: 論文の並びに無い" in excluded
 
 
 def test_the_paper_wide_condition_is_a_lean_row_over_the_check_of_the_built_paper():
@@ -248,6 +249,12 @@ def test_the_paper_wide_condition_is_a_lean_row_over_the_check_of_the_built_pape
     assert record["lean_order"] == ["TP01"] and record["axioms"] == ["propext"] and record["preamble"].startswith("structure TargetPaperCheck where")
     lines = lean_judge.candidates(record, {"targetPaperCheck"})
     assert "theorem TP01_holds : TP01 targetPaperCheck := by decide +kernel" in lines
+    assert "(∀ t ∈ targetPaperCheck.currentTargets, t ∈ targetPaperCheck.tiedTargets)" in record["claims"][0]["proposition"]
+
+
+def test_a_target_claim_is_tied_to_a_declared_claim_by_its_premises_or_what_it_covers():
+    targets = [{"id": "T1", "premises": ["C02", "C03"]}, {"id": "TC02", "covers": "C02", "premises": ["R1"]}, {"id": "T2", "premises": ["L01"]}, {"id": "T3"}]
+    assert target_claims.tied_targets(targets) == ["T1", "TC02"]
 
 
 def test_the_history_gives_every_target_claim_that_was_judged_and_every_one_whose_content_was_false(tmp_path, monkeypatch):
