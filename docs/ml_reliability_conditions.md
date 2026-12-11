@@ -18,7 +18,7 @@ ML 研究でよく取る工程について、宣言するものと、検証す�
   - 実験のプロセスの実行中に観測する: 別のプロセスが、一定の間隔で、OS から読む（公理。AIRAS の仕組み）
   - 実験のプロセスの起動時に渡す: 環境変数として渡す（公理。AIRAS の仕組み）
   - 実験のプロセスの終了時に観測する: OS の返り値を受け取る（公理。AIRAS の仕組み）
-  - 実験のプロセスを OS レベルで観測する: 実験のプロセスを子として起動し、ファイルの読み書き、外への接続、実験コードの関数の呼び出し（引数、戻り値）を、外から記録する（公理。AIRAS の仕組み）
+  - 実験のプロセスを OS レベルで観測する: 実験のプロセスを子として起動し、ファイルの読み書き、外への接続、実験コードの関数の呼び出し（引数、戻り値、シード、乱数生成器）を、外から記録する（公理。AIRAS の仕組み）
   - 実験のプロセスの通信を中継で観測する: 実験のプロセスの外で、LLM の API との通信を中継し、リクエストとレスポンスを記録する（公理。AIRAS の仕組み）
   - agent のログに残る: 呼び出しと結果は、agent の実行環境がログに記録し、hook が GitHub に足す（公理。agent の実行環境と AIRAS の仕組み）
 - グローバルな仮定
@@ -66,6 +66,23 @@ Lean: `AgentDidNotView record l`（l は、場所のブラックリストに入�
 - 照合したブラックリストに、場所 l がある
 - 道具の呼び出しの引数に、場所 l は無い
 - 道具の戻り値に、場所 l の中身の行は無い
+
+### 乱数
+
+Lean: `SeedMatches record f seed`、`GeneratorMatches record f generator`（f は関数の名前）
+
+| 条件名 | 検証するもの | 検証器 | Lean |
+|---|---|---|---|
+| 乱数の条件 | Lean に渡された、関数 F の呼び出しのシードは、宣言と一致する（宣言が none なら、シードを渡していない） | Lean | `SeedMatches` |
+| 乱数の条件 | Lean に渡された、関数 F の呼び出しで使われた乱数生成器の名前は、宣言と一致する（宣言が none なら、乱数生成器を使っていない） | Lean | `GeneratorMatches` |
+
+### 本番の run の値
+
+Lean: `RunValuesPassed record`
+
+| 条件名 | 検証するもの | 検証器 | Lean |
+|---|---|---|---|
+| チェリーピックの条件 | リポジトリの本番の run の評価指標の値は、失敗したものも含めて、そのまま渡されている | GitHub、Agentのログを検証する | `RunValuesPassed` |
 
 ## 計算環境
 
@@ -162,7 +179,7 @@ Lean: `AgentDidNotView record l`（l は、場所のブラックリストに入�
 | 条件名 | 検証するもの | 検証器 | Lean |
 |---|---|---|---|
 | 共通の補題 | 共通の補題（L01）が成り立つ | （L01 の各行） | `L01` |
-| artifact への記録条件 | 実験のプロセスの値（実験コードの関数の呼び出し（引数、戻り値）、読み書きしたファイル、書き込んだ関数、接続先）は、OS レベルで観測され、artifact に記録される | 公理（AIRAS の仕組み） | `ProcessObserved` |
+| artifact への記録条件 | 実験のプロセスの値（実験コードの関数の呼び出し（引数、戻り値、シード、乱数生成器）、読み書きしたファイル、書き込んだ関数、接続先）は、OS レベルで観測され、artifact に記録される | 公理（AIRAS の仕組み） | `ProcessObserved` |
 | artifact からの読み取り条件 | AIRAS のパーサーは、artifact の決められた場所から、記録された値を読む | 公理（AIRAS の仕組み） | `LoadsDataset.parsed` |
 | 〃 | AIRAS のパーサーが読んだ値は、機械的に Lean の値のファイルに書き出され、Lean に渡される | 公理（AIRAS の仕組み） | `LoadsDataset.converted` |
 | コードの条件 | 仕様 S の条件（共通の行） | （共通の行） | `Specification` |
@@ -175,6 +192,62 @@ Lean: `AgentDidNotView record l`（l は、場所のブラックリストに入�
 | 宣言一致の条件 | 宣言した説明変数と目的変数の項目は、データセット Y の項目と一致する | Lean | `LoadsDataset.fieldsDeclared` |
 | リーク防止の条件 | 宣言した正解のファイル（none でなければ）を読んだ関数は、宣言した関数（評価指標の関数）だけである | Lean | `LoadsDataset.answerReadOnlyByDeclared` |
 | 〃 | agent は、宣言したテストデータ（none でなければ）の中身を閲覧していない（共通の行） | Agentのログを検証する（ブラックリストとの照合、ログの改変の検知） | `LoadsDataset.testDataNotViewed` |
+
+### データセットの前処理
+
+**定義**: データセット X を、関数 F で前処理し、データセット Y を得る（Lean: `Preprocesses record X F Y T`）
+
+| 変数 | 役割 | Lean の型 | 中身 |
+|---|---|---|---|
+| X | 入力 | `List Data` | 前処理するデータ |
+| F | 宣言 | `Preprocess` | 前処理の関数、引数（設定値）、仕様 S、呼び出しの数、シードと乱数生成器の名前（乱数を使わなければ none） |
+| Y | 出力 | `List Data` | 前処理の関数が返した値 |
+| T | 入力 | `List Data` | テストデータ（統計量の入力に含まれないことを確かめるために受け取る） |
+
+訓練データとテストデータに別々に行う場合は、それぞれを、この定義の別の C にする。
+
+| 条件名 | 検証するもの | 検証器 | Lean |
+|---|---|---|---|
+| 共通の補題 | 共通の補題（L01）が成り立つ | （L01 の各行） | `L01` |
+| artifact への記録条件 | 実験のプロセスの値（実験コードの関数の呼び出し（引数、戻り値、シード、乱数生成器）、読み書きしたファイル、書き込んだ関数、接続先）は、OS レベルで観測され、artifact に記録される | 公理（AIRAS の仕組み） | `ProcessObserved` |
+| artifact からの読み取り条件 | AIRAS のパーサーは、artifact の決められた場所から、記録された値を読む | 公理（AIRAS の仕組み） | `Preprocesses.parsed` |
+| 〃 | AIRAS のパーサーが読んだ値は、機械的に Lean の値のファイルに書き出され、Lean に渡される | 公理（AIRAS の仕組み） | `Preprocesses.converted` |
+| コードの条件 | 仕様 S の条件（共通の行） | （共通の行） | `Specification` |
+| 〃 | Lean に渡された、関数 F の呼び出しの数は、宣言と一致する | Lean | `Preprocesses.callCountMatches` |
+| 〃 | 宣言した引数（設定値）は、関数 F のどの呼び出しの引数にも、同じ値である | Lean | `DeclaredFunction.settingsMatch` |
+| 入力と出力の条件 | Lean に渡された記録に、関数 F の呼び出しで、入力にデータセット X のすべてがあり、戻り値がデータセット Y のものがある | Lean | `Preprocesses.callMaps` |
+| リーク防止の条件 | Lean に渡された前処理の統計量（平均、分散など）の入力に、テストデータ T の行は含まれない | Lean | `Preprocesses.statisticsWithoutTest` |
+| 乱数の条件 | Lean に渡された、関数 F の呼び出しのシードは、宣言と一致する（宣言が none なら、シードを渡していない） | Lean | `SeedMatches` |
+| 〃 | Lean に渡された、関数 F の呼び出しで使われた乱数生成器の名前は、宣言と一致する（宣言が none なら、乱数生成器を使っていない） | Lean | `GeneratorMatches` |
+
+### データセットの分割
+
+**定義**: データセット X を、関数 F で分割し、訓練データ Y₁ とテストデータ Y₂ を得る（Lean: `Splits record X F Y₁ Y₂`）
+
+| 変数 | 役割 | Lean の型 | 中身 |
+|---|---|---|---|
+| X | 入力 | `List Data` | 分割するデータ |
+| F | 宣言 | `Split` | 分割の関数、引数（設定値）、仕様 S、呼び出しの数、宣言した割合から決まる訓練データとテストデータの件数、テストデータを含むファイルの URL またはパス、シードと乱数生成器の名前（乱数を使わなければ none） |
+| Y₁ | 出力 | `List Data` | 訓練データ |
+| Y₂ | 出力 | `List Data` | テストデータ |
+
+| 条件名 | 検証するもの | 検証器 | Lean |
+|---|---|---|---|
+| 共通の補題 | 共通の補題（L01）が成り立つ | （L01 の各行） | `L01` |
+| artifact への記録条件 | 実験のプロセスの値（実験コードの関数の呼び出し（引数、戻り値、シード、乱数生成器）、読み書きしたファイル、書き込んだ関数、接続先）は、OS レベルで観測され、artifact に記録される | 公理（AIRAS の仕組み） | `ProcessObserved` |
+| artifact からの読み取り条件 | AIRAS のパーサーは、artifact の決められた場所から、記録された値を読む | 公理（AIRAS の仕組み） | `Splits.parsed` |
+| 〃 | AIRAS のパーサーが読んだ値は、機械的に Lean の値のファイルに書き出され、Lean に渡される | 公理（AIRAS の仕組み） | `Splits.converted` |
+| コードの条件 | 仕様 S の条件（共通の行） | （共通の行） | `Specification` |
+| 〃 | Lean に渡された、関数 F の呼び出しの数は、宣言と一致する | Lean | `Splits.callCountMatches` |
+| 〃 | 宣言した引数（設定値）は、関数 F のどの呼び出しの引数にも、同じ値である | Lean | `DeclaredFunction.settingsMatch` |
+| 〃 | 訓練データ Y₁ とテストデータ Y₂ の行は、データセット X の行のどれかと一致する | Lean | `Splits.outputRowsFromInput` |
+| 〃 | 訓練データ Y₁ とテストデータ Y₂ の件数は、宣言した割合から決まる件数と一致する | Lean | `Splits.countsMatch` |
+| 入力と出力の条件 | Lean に渡された記録に、関数 F の呼び出しで、入力にデータセット X のすべてがあり、戻り値が訓練データ Y₁ とテストデータ Y₂ のものがある | Lean | `Splits.callMaps` |
+| リーク防止の条件 | 訓練データ Y₁ とテストデータ Y₂ の行は、互いに重ならない | Lean | `Splits.noOverlap` |
+| 〃 | agent は、宣言したテストデータのファイルの中身を閲覧していない（共通の行） | Agentのログを検証する（ブラックリストとの照合、ログの改変の検知） | `Splits.testDataNotViewed` |
+| チェリーピックの条件 | 訓練データ Y₁ とテストデータ Y₂ の行を合わせると、データセット X の全件になる | Lean | `Splits.allRowsUsed` |
+| 乱数の条件 | Lean に渡された、関数 F の呼び出しのシードは、宣言と一致する（宣言が none なら、シードを渡していない） | Lean | `SeedMatches` |
+| 〃 | Lean に渡された、関数 F の呼び出しで使われた乱数生成器の名前は、宣言と一致する（宣言が none なら、乱数生成器を使っていない） | Lean | `GeneratorMatches` |
 
 ## モデル
 
@@ -197,7 +270,136 @@ Lean: `AgentDidNotView record l`（l は、場所のブラックリストに入�
 | 〃 | ファイル Z のチェックサムは、宣言と一致する | Lean | `DownloadsModel.checksumMatches` |
 | 入力と出力の条件 | Lean に渡された、ダウンロードしたモデルのファイルの値に、ファイル Z がある | Lean | `DownloadsModel.inRecord` |
 
+### モデルの初期化
+
+**定義**: 関数 F でモデルを初期化し、モデル M を得る（重みを読む場合は、ファイル Z から）（Lean: `InitializesModel record F Z M`）
+
+| 変数 | 役割 | Lean の型 | 中身 |
+|---|---|---|---|
+| F | 宣言 | `Initialize` | 初期化の関数、引数、仕様 S、モデルの構造（層の種類と大きさ）、シードと乱数生成器の名前（乱数を使わなければ none） |
+| Z | 入力 | `Option DownloadedFile` | 読む重みのファイル（重みを読まなければ none） |
+| M | 出力 | `Data` | 初期化の関数が返したモデル |
+
+| 条件名 | 検証するもの | 検証器 | Lean |
+|---|---|---|---|
+| 共通の補題 | 共通の補題（L01）が成り立つ | （L01 の各行） | `L01` |
+| artifact への記録条件 | 実験のプロセスの値（実験コードの関数の呼び出し（引数、戻り値、シード、乱数生成器）、読み書きしたファイル、書き込んだ関数、接続先）は、OS レベルで観測され、artifact に記録される | 公理（AIRAS の仕組み） | `ProcessObserved` |
+| artifact からの読み取り条件 | AIRAS のパーサーは、artifact の決められた場所から、記録された値を読む | 公理（AIRAS の仕組み） | `InitializesModel.parsed` |
+| 〃 | AIRAS のパーサーが読んだ値は、機械的に Lean の値のファイルに書き出され、Lean に渡される | 公理（AIRAS の仕組み） | `InitializesModel.converted` |
+| コードの条件 | 仕様 S の条件（共通の行） | （共通の行） | `Specification` |
+| 〃 | 宣言した引数（設定値）は、関数 F のどの呼び出しの引数にも、同じ値である | Lean | `DeclaredFunction.settingsMatch` |
+| 入力と出力の条件 | Lean に渡された記録に、関数 F の呼び出しで、（Z が none でなければ）読んだファイルのチェックサムがファイル Z のチェックサム、戻り値にモデル M があるものがある | Lean | `InitializesModel.callMaps` |
+| 宣言一致の条件 | Lean に渡されたモデル M の構造（層の種類と大きさ）は、宣言と一致する | Lean | `InitializesModel.layersMatch` |
+| 乱数の条件 | Lean に渡された、関数 F の呼び出しのシードは、宣言と一致する（宣言が none なら、シードを渡していない） | Lean | `SeedMatches` |
+| 〃 | Lean に渡された、関数 F の呼び出しで使われた乱数生成器の名前は、宣言と一致する（宣言が none なら、乱数生成器を使っていない） | Lean | `GeneratorMatches` |
+
+## 学習
+
+### 学習・フィッティング
+
+**定義**: モデル M を、データ D で、関数 F（設定値 θ）で学習し、モデル M′ を得る（Lean: `Trains record M D F θ T M'`）
+
+| 変数 | 役割 | Lean の型 | 中身 |
+|---|---|---|---|
+| M | 入力 | `Data` | 学習の前のモデル |
+| D | 入力 | `List Data` | 学習のデータ |
+| F | 宣言 | `Training` | 学習の関数、仕様 S、最適化手法（名前、設定値）、損失関数、シードと乱数生成器の名前（乱数を使わなければ none） |
+| θ | 宣言 | `TrainingSettings` | 引数（設定値）、エポック数、設定値をその場で生成する探索の範囲（探索でなければ none） |
+| T | 入力 | `List Data` | テストデータ（学習の入力に含まれないことを確かめるために受け取る） |
+| M′ | 出力 | `Data` | 学習の関数が返したモデル（Lean の名前は `M'`） |
+
+| 条件名 | 検証するもの | 検証器 | Lean |
+|---|---|---|---|
+| 共通の補題 | 共通の補題（L01）が成り立つ | （L01 の各行） | `L01` |
+| artifact への記録条件 | 実験のプロセスの値（実験コードの関数の呼び出し（引数、戻り値、シード、乱数生成器）、読み書きしたファイル、書き込んだ関数、接続先）は、OS レベルで観測され、artifact に記録される | 公理（AIRAS の仕組み） | `ProcessObserved` |
+| artifact からの読み取り条件 | AIRAS のパーサーは、artifact の決められた場所から、記録された値を読む | 公理（AIRAS の仕組み） | `Trains.parsed` |
+| 〃 | AIRAS のパーサーが読んだ値は、機械的に Lean の値のファイルに書き出され、Lean に渡される | 公理（AIRAS の仕組み） | `Trains.converted` |
+| コードの条件 | 仕様 S の条件（共通の行） | （共通の行） | `Specification` |
+| 〃 | 宣言した引数（設定値 θ）は、関数 F のどの呼び出しの引数にも、同じ値である | Lean | `Trains.settingsMatch` |
+| 〃 | Lean に渡された最適化手法（名前、設定値）と損失関数は、宣言と一致する | Lean | `Trains.optimizerMatches` |
+| 〃 | 探索の範囲が none でなければ、Lean に渡された引数（設定値）は、どの呼び出しでも、宣言した範囲に入っている | Lean | `Trains.settingsInRanges` |
+| 入力と出力の条件 | Lean に渡された記録に、関数 F の呼び出しで、入力にモデル M とデータ D のすべてがあり、戻り値にモデル M′ があるものがある | Lean | `Trains.callMaps` |
+| リーク防止の条件 | Lean に渡された学習の入力の行に、テストデータ T の行は含まれていない | Lean | `Trains.noTestRows` |
+| チェリーピックの条件 | Lean に渡された学習の繰り返しの回数は、宣言したエポック数と一致する | Lean | `Trains.epochCountMatches` |
+| 〃 | どのエポックでも、Lean に渡された学習の入力の行は、データ D の行と一致する | Lean | `Trains.epochRowsMatch` |
+| 乱数の条件 | Lean に渡された、関数 F の呼び出しのシードは、宣言と一致する（宣言が none なら、シードを渡していない） | Lean | `SeedMatches` |
+| 〃 | Lean に渡された、関数 F の呼び出しで使われた乱数生成器の名前は、宣言と一致する（宣言が none なら、乱数生成器を使っていない） | Lean | `GeneratorMatches` |
+
+### モデル選択
+
+**定義**: 試行の集まり Θ から、関数 F でモデルを選択し、モデル M を得る（Lean: `SelectsModel record Θ F T M`）
+
+| 変数 | 役割 | Lean の型 | 中身 |
+|---|---|---|---|
+| Θ | 入力 | `List Data` | 試行（試行の関数が返した値） |
+| F | 宣言 | `Selection` | 選択の関数、引数（設定値: 選択の基準の指標）、仕様 S、試行の関数、試行の回数、基準の向き（大きいほどよいか） |
+| T | 入力 | `List Data` | テストデータ（選択の入力に含まれないことを確かめるために受け取る） |
+| M | 出力 | `Data` | 選択の関数が返したモデル |
+
+| 条件名 | 検証するもの | 検証器 | Lean |
+|---|---|---|---|
+| 共通の補題 | 共通の補題（L01）が成り立つ | （L01 の各行） | `L01` |
+| artifact への記録条件 | 実験のプロセスの値（実験コードの関数の呼び出し（引数、戻り値、シード、乱数生成器）、読み書きしたファイル、書き込んだ関数、接続先）は、OS レベルで観測され、artifact に記録される | 公理（AIRAS の仕組み） | `ProcessObserved` |
+| artifact からの読み取り条件 | AIRAS のパーサーは、artifact の決められた場所から、記録された値を読む | 公理（AIRAS の仕組み） | `SelectsModel.parsed` |
+| 〃 | AIRAS のパーサーが読んだ値は、機械的に Lean の値のファイルに書き出され、Lean に渡される | 公理（AIRAS の仕組み） | `SelectsModel.converted` |
+| コードの条件 | 仕様 S の条件（共通の行） | （共通の行） | `Specification` |
+| 〃 | 宣言した引数（設定値）は、関数 F のどの呼び出しの引数にも、同じ値である | Lean | `DeclaredFunction.settingsMatch` |
+| 〃 | モデル M は、試行の集まり Θ の中で、宣言した基準で最もよいものである | Lean | `SelectsModel.bestSelected` |
+| 入力と出力の条件 | Lean に渡された記録に、関数 F の呼び出しで、入力に試行の集まり Θ のすべてがあり、戻り値にモデル M があるものがある | Lean | `SelectsModel.callMaps` |
+| リーク防止の条件 | Lean に渡された選択の入力の行に、テストデータ T の行は含まれていない | Lean | `SelectsModel.noTestRows` |
+| チェリーピックの条件 | Lean に渡された、試行の関数の呼び出しの数は、宣言した試行の回数と一致する | Lean | `SelectsModel.trialCountMatches` |
+| 〃 | Lean に渡された記録で、試行の関数の呼び出しの戻り値は、すべて試行の集まり Θ にあり、Θ の数は、試行の関数の呼び出しの数（失敗したものも含む）と一致する | Lean | `SelectsModel.trialsPassed` |
+
+### モデルの保存・読み込み
+
+**定義**: モデル M を、関数 F で保存し、読み込み、モデル M′ を得る（Lean: `SavesAndLoadsModel record M F M'`）
+
+| 変数 | 役割 | Lean の型 | 中身 |
+|---|---|---|---|
+| M | 入力 | `Data` | 保存するモデル |
+| F | 宣言 | `SaveLoad` | 保存の関数と読み込みの関数（それぞれ、引数と仕様 S）、保存先のパス、保存する時点（エポック数） |
+| M′ | 出力 | `Data` | 読み込みの関数が返したモデル（Lean の名前は `M'`） |
+
+| 条件名 | 検証するもの | 検証器 | Lean |
+|---|---|---|---|
+| 共通の補題 | 共通の補題（L01）が成り立つ | （L01 の各行） | `L01` |
+| artifact への記録条件 | 実験のプロセスの値（実験コードの関数の呼び出し（引数、戻り値、シード、乱数生成器）、読み書きしたファイル、書き込んだ関数、接続先）は、OS レベルで観測され、artifact に記録される | 公理（AIRAS の仕組み） | `ProcessObserved` |
+| artifact からの読み取り条件 | AIRAS のパーサーは、artifact の決められた場所から、記録された値を読む | 公理（AIRAS の仕組み） | `SavesAndLoadsModel.parsed` |
+| 〃 | AIRAS のパーサーが読んだ値は、機械的に Lean の値のファイルに書き出され、Lean に渡される | 公理（AIRAS の仕組み） | `SavesAndLoadsModel.converted` |
+| コードの条件 | 仕様 S の条件（共通の行。保存と読み込みの、それぞれ） | （共通の行） | `Specification` |
+| 〃 | 宣言した引数（設定値）は、保存と読み込みの関数のどの呼び出しの引数にも、同じ値である | Lean | `DeclaredFunction.settingsMatch` |
+| 入力と出力の条件 | Lean に渡された記録に、保存の関数の呼び出しで、入力にモデル M があり、宣言した保存先のパスに書いたものがある | Lean | `SavesAndLoadsModel.saveMaps` |
+| 〃 | Lean に渡された記録に、読み込みの関数の呼び出しで、宣言した保存先のパスのファイルを読み、戻り値にモデル M′ があるものがある | Lean | `SavesAndLoadsModel.loadMaps` |
+| 〃 | Lean に渡された、保存の関数が保存先のパスに書いたファイルのチェックサムは、読み込みの関数が読んだそのパスのファイルのチェックサムと一致する | Lean | `SavesAndLoadsModel.savedFileLoaded` |
+| チェリーピックの条件 | Lean に渡された、保存の関数の呼び出しの時点は、どれも、宣言したエポック数と一致する | Lean | `SavesAndLoadsModel.saveEpochMatches` |
+
 ## 推論
+
+### 推論・予測
+
+**定義**: モデル M で、データ D を、関数 F で推論し、予測値 Ŷ を得る（Lean: `Infers record M D F Yhat`）
+
+| 変数 | 役割 | Lean の型 | 中身 |
+|---|---|---|---|
+| M | 入力 | `Data` | モデル |
+| D | 入力 | `List Data` | 推論の入力のデータ |
+| F | 宣言 | `Inference` | 推論の関数、引数（設定値）、仕様 S、推論のモード（学習モードか、評価モードか）、目的変数の項目、シードと乱数生成器の名前（乱数を使わなければ none） |
+| Ŷ | 出力 | `List Data` | 推論の関数が返した予測値（Lean の名前は `Yhat`） |
+
+| 条件名 | 検証するもの | 検証器 | Lean |
+|---|---|---|---|
+| 共通の補題 | 共通の補題（L01）が成り立つ | （L01 の各行） | `L01` |
+| artifact への記録条件 | 実験のプロセスの値（実験コードの関数の呼び出し（引数、戻り値、シード、乱数生成器）、読み書きしたファイル、書き込んだ関数、接続先）は、OS レベルで観測され、artifact に記録される | 公理（AIRAS の仕組み） | `ProcessObserved` |
+| artifact からの読み取り条件 | AIRAS のパーサーは、artifact の決められた場所から、記録された値を読む | 公理（AIRAS の仕組み） | `Infers.parsed` |
+| 〃 | AIRAS のパーサーが読んだ値は、機械的に Lean の値のファイルに書き出され、Lean に渡される | 公理（AIRAS の仕組み） | `Infers.converted` |
+| コードの条件 | 仕様 S の条件（共通の行） | （共通の行） | `Specification` |
+| 〃 | 宣言した引数（設定値）は、関数 F のどの呼び出しの引数にも、同じ値である | Lean | `DeclaredFunction.settingsMatch` |
+| 入力と出力の条件 | Lean に渡された記録に、関数 F の呼び出しで、入力にモデル M とデータ D のすべてがあり、戻り値が予測値 Ŷ のものがある | Lean | `Infers.callMaps` |
+| リーク防止の条件 | 推論の入力のデータ D に、宣言した目的変数の項目は含まれていない | Lean | `Infers.noTargetsInInput` |
+| 〃 | Lean に渡された、推論の後のモデルは、推論の前のモデルと一致する（関数 F のどの呼び出しでも、重みの SHA-256 が同じ） | Lean | `Infers.modelUnchanged` |
+| 〃 | Lean に渡された推論のモード（学習モードか、評価モードか）は、宣言と一致する | Lean | `Infers.modeMatches` |
+| 乱数の条件 | Lean に渡された、関数 F の呼び出しのシードは、宣言と一致する（宣言が none なら、シードを渡していない） | Lean | `SeedMatches` |
+| 〃 | Lean に渡された、関数 F の呼び出しで使われた乱数生成器の名前は、宣言と一致する（宣言が none なら、乱数生成器を使っていない） | Lean | `GeneratorMatches` |
 
 ### 推論サーバー
 
@@ -249,7 +451,7 @@ Lean: `AgentDidNotView record l`（l は、場所のブラックリストに入�
 | 条件名 | 検証するもの | 検証器 | Lean |
 |---|---|---|---|
 | 共通の補題 | 共通の補題（L01）が成り立つ | （L01 の各行） | `L01` |
-| artifact への記録条件 | 実験のプロセスの値（実験コードの関数の呼び出し（引数、戻り値）、読み書きしたファイル、書き込んだ関数、接続先）は、OS レベルで観測され、artifact に記録される | 公理（AIRAS の仕組み） | `ProcessObserved` |
+| artifact への記録条件 | 実験のプロセスの値（実験コードの関数の呼び出し（引数、戻り値、シード、乱数生成器）、読み書きしたファイル、書き込んだ関数、接続先）は、OS レベルで観測され、artifact に記録される | 公理（AIRAS の仕組み） | `ProcessObserved` |
 | artifact からの読み取り条件 | AIRAS のパーサーは、artifact の決められた場所から、記録された値を読む | 公理（AIRAS の仕組み） | `CreatesPrompts.parsed` |
 | 〃 | AIRAS のパーサーが読んだ値は、機械的に Lean の値のファイルに書き出され、Lean に渡される | 公理（AIRAS の仕組み） | `CreatesPrompts.converted` |
 | コードの条件 | 仕様 S の条件（共通の行） | （共通の行） | `Specification` |
@@ -272,7 +474,7 @@ Lean: `AgentDidNotView record l`（l は、場所のブラックリストに入�
 | 条件名 | 検証するもの | 検証器 | Lean |
 |---|---|---|---|
 | 共通の補題 | 共通の補題（L01）が成り立つ | （L01 の各行） | `L01` |
-| artifact への記録条件 | 実験のプロセスの値（実験コードの関数の呼び出し（引数、戻り値）、読み書きしたファイル、書き込んだ関数、接続先）は、OS レベルで観測され、artifact に記録される | 公理（AIRAS の仕組み） | `ProcessObserved` |
+| artifact への記録条件 | 実験のプロセスの値（実験コードの関数の呼び出し（引数、戻り値、シード、乱数生成器）、読み書きしたファイル、書き込んだ関数、接続先）は、OS レベルで観測され、artifact に記録される | 公理（AIRAS の仕組み） | `ProcessObserved` |
 | 〃 | 実験のプロセスの通信の値（送り先、リクエスト、レスポンス）は、プロセスの外の中継で観測され、artifact に記録される | 公理（AIRAS の仕組み） | `CallsLlm.exchangesRecorded` |
 | 〃 | Lean に渡された実験のプロセスの接続先は、宣言した相手（中継）だけである | Lean | `CallsLlm.connectionsOnlyRelay` |
 | artifact からの読み取り条件 | AIRAS のパーサーは、artifact の決められた場所から、記録された値を読む | 公理（AIRAS の仕組み） | `CallsLlm.parsed` |
@@ -307,7 +509,7 @@ Lean: `AgentDidNotView record l`（l は、場所のブラックリストに入�
 | 条件名 | 検証するもの | 検証器 | Lean |
 |---|---|---|---|
 | 共通の補題 | 共通の補題（L01）が成り立つ | （L01 の各行） | `L01` |
-| artifact への記録条件 | 実験のプロセスの値（実験コードの関数の呼び出し（引数、戻り値）、読み書きしたファイル、書き込んだ関数、接続先）は、OS レベルで観測され、artifact に記録される | 公理（AIRAS の仕組み） | `ProcessObserved` |
+| artifact への記録条件 | 実験のプロセスの値（実験コードの関数の呼び出し（引数、戻り値、シード、乱数生成器）、読み書きしたファイル、書き込んだ関数、接続先）は、OS レベルで観測され、artifact に記録される | 公理（AIRAS の仕組み） | `ProcessObserved` |
 | artifact からの読み取り条件 | AIRAS のパーサーは、artifact の決められた場所から、記録された値を読む | 公理（AIRAS の仕組み） | `ExtractsOutputs.parsed` |
 | 〃 | AIRAS のパーサーが読んだ値は、機械的に Lean の値のファイルに書き出され、Lean に渡される | 公理（AIRAS の仕組み） | `ExtractsOutputs.converted` |
 | コードの条件 | 仕様 S の条件（共通の行） | （共通の行） | `Specification` |
@@ -334,7 +536,7 @@ Lean: `AgentDidNotView record l`（l は、場所のブラックリストに入�
 | 条件名 | 検証するもの | 検証器 | Lean |
 |---|---|---|---|
 | 共通の補題 | 共通の補題（L01）が成り立つ | （L01 の各行） | `L01` |
-| artifact への記録条件 | 実験のプロセスの値（実験コードの関数の呼び出し（引数、戻り値）、読み書きしたファイル、書き込んだ関数、接続先）は、OS レベルで観測され、artifact に記録される | 公理（AIRAS の仕組み） | `ProcessObserved` |
+| artifact への記録条件 | 実験のプロセスの値（実験コードの関数の呼び出し（引数、戻り値、シード、乱数生成器）、読み書きしたファイル、書き込んだ関数、接続先）は、OS レベルで観測され、artifact に記録される | 公理（AIRAS の仕組み） | `ProcessObserved` |
 | 〃 | 値 V は、そのまま artifact に出力されている（宣言した出力の名前の値と一致する） | GitHub | `ComputesMetric.valuesOutput` |
 | 〃 | Lean に渡された実験の出力の書き込みの関数は、宣言と一致する | Lean | `ComputesMetric.outputWritersMatch` |
 | artifact からの読み取り条件 | AIRAS のパーサーは、artifact の決められた場所から、記録された値を読む | 公理（AIRAS の仕組み） | `ComputesMetric.parsed` |
@@ -358,7 +560,7 @@ Lean: `AgentDidNotView record l`（l は、場所のブラックリストに入�
 | 条件名 | 検証するもの | 検証器 | Lean |
 |---|---|---|---|
 | 共通の補題 | 共通の補題（L01）が成り立つ | （L01 の各行） | `L01` |
-| artifact への記録条件 | 実験のプロセスの値（実験コードの関数の呼び出し（引数、戻り値）、読み書きしたファイル、書き込んだ関数、接続先）は、OS レベルで観測され、artifact に記録される | 公理（AIRAS の仕組み） | `ProcessObserved` |
+| artifact への記録条件 | 実験のプロセスの値（実験コードの関数の呼び出し（引数、戻り値、シード、乱数生成器）、読み書きしたファイル、書き込んだ関数、接続先）は、OS レベルで観測され、artifact に記録される | 公理（AIRAS の仕組み） | `ProcessObserved` |
 | 〃 | 集計値 G は、そのまま artifact に出力されている（宣言した出力の名前の値と一致する） | GitHub | `Aggregates.valueOutput` |
 | 〃 | Lean に渡された実験の出力の書き込みの関数は、宣言と一致する | Lean | `Aggregates.outputWritersMatch` |
 | artifact からの読み取り条件 | AIRAS のパーサーは、artifact の決められた場所から、記録された値を読む | 公理（AIRAS の仕組み） | `Aggregates.parsed` |
@@ -367,5 +569,109 @@ Lean: `AgentDidNotView record l`（l は、場所のブラックリストに入�
 | 〃 | 宣言した引数（設定値）は、関数 F のどの呼び出しの引数にも、同じ値である | Lean | `DeclaredFunction.settingsMatch` |
 | 〃 | 集計値 G は、値の集まり V から、宣言した方法で計算した値と一致する（浮動小数点の丸めの差として、宣言した幅を許す） | Lean | `Aggregates.computedAsDeclared` |
 | 入力と出力の条件 | Lean に渡された記録に、関数 F の呼び出しで、入力に値の集まり V のすべてがあり、戻り値に集計値 G があるものがある | Lean | `Aggregates.callMaps` |
-| チェリーピックの条件 | リポジトリの本番の run の評価指標の値は、失敗したものも含めて、そのまま集計に渡されている | GitHub、Agentのログを検証する | `Aggregates.runValuesPassed` |
+| チェリーピックの条件 | リポジトリの本番の run の評価指標の値は、失敗したものも含めて、そのまま集計に渡されている | GitHub、Agentのログを検証する | `RunValuesPassed` |
 | 〃 | Lean に渡された本番の run の数は、失敗した run も含めて、宣言した数と一致する | Lean | `Aggregates.runCountMatches` |
+
+### 統計的評価
+
+**定義**: 評価指標の値の集まり V を、関数 F で統計的に評価し、結果 B を得る（Lean: `EvaluatesStatistically record V F B`）
+
+| 変数 | 役割 | Lean の型 | 中身 |
+|---|---|---|---|
+| V | 入力 | `List Data` | 評価指標の値 |
+| F | 宣言 | `StatisticalEvaluation` | 統計的評価の関数（検定、信頼区間）、引数（設定値: 有意水準など）、仕様 S、検定の前に選んだ候補の数（選んでいなければ none） |
+| B | 出力 | `Data` | 統計的評価の関数が返した結果 |
+
+| 条件名 | 検証するもの | 検証器 | Lean |
+|---|---|---|---|
+| 共通の補題 | 共通の補題（L01）が成り立つ | （L01 の各行） | `L01` |
+| artifact への記録条件 | 実験のプロセスの値（実験コードの関数の呼び出し（引数、戻り値、シード、乱数生成器）、読み書きしたファイル、書き込んだ関数、接続先）は、OS レベルで観測され、artifact に記録される | 公理（AIRAS の仕組み） | `ProcessObserved` |
+| artifact からの読み取り条件 | AIRAS のパーサーは、artifact の決められた場所から、記録された値を読む | 公理（AIRAS の仕組み） | `EvaluatesStatistically.parsed` |
+| 〃 | AIRAS のパーサーが読んだ値は、機械的に Lean の値のファイルに書き出され、Lean に渡される | 公理（AIRAS の仕組み） | `EvaluatesStatistically.converted` |
+| コードの条件 | 仕様 S の条件（共通の行） | （共通の行） | `Specification` |
+| 〃 | 宣言した引数（設定値）は、関数 F のどの呼び出しの引数にも、同じ値である | Lean | `DeclaredFunction.settingsMatch` |
+| 入力と出力の条件 | Lean に渡された記録に、関数 F の呼び出しで、入力に値の集まり V のすべてがあり、戻り値に結果 B があるものがある | Lean | `EvaluatesStatistically.callMaps` |
+| チェリーピックの条件 | リポジトリの本番の run の評価指標の値は、失敗したものも含めて、そのまま統計的評価に渡されている | GitHub、Agentのログを検証する | `RunValuesPassed` |
+| 〃 | 選んだ候補の数が none でなければ、検定は、選択を条件付けて補正している | selective inference 検証器 | `EvaluatesStatistically.selectionCorrected` |
+
+## 文献
+
+### 文献の取得
+
+**定義**: AIRAS の検索の MCP ツールから、文献 L を取得する（Lean: `RetrievesLiterature record L`）
+
+| 変数 | 役割 | Lean の型 | 中身 |
+|---|---|---|---|
+| L | 宣言 | `DeclaredLiterature` | 使う文献の識別子と版、チェックサム、利用者が渡した文献か |
+
+| 条件名 | 検証するもの | 検証器 | Lean |
+|---|---|---|---|
+| 共通の補題 | 共通の補題（L01）が成り立つ | （L01 の各行） | `L01` |
+| artifact への記録条件 | 検索の MCP ツールが受けた値と返した値（MCP ツールの名前、検索の語、返した文献）は、agent の実行環境で観測され、hook によって GitHub の agent のログに記録される | 公理（AIRAS の仕組み） | `RetrievesLiterature.searchRecorded` |
+| 〃 | 実験の前に取得した文献のファイルの値（識別子と版、ファイルのチェックサム）は、プロセスの外で観測され、artifact に記録される | 公理（AIRAS の仕組み） | `RetrievesLiterature.recorded` |
+| artifact からの読み取り条件 | AIRAS のパーサーは、artifact の決められた場所から、記録された値を読む | 公理（AIRAS の仕組み） | `RetrievesLiterature.parsed` |
+| 〃 | AIRAS のパーサーが読んだ値は、機械的に Lean の値のファイルに書き出され、Lean に渡される | 公理（AIRAS の仕組み） | `RetrievesLiterature.converted` |
+| 宣言一致の条件 | Lean に渡された、取得した文献に、宣言した識別子と版のものがある | Lean | `RetrievesLiterature.sourceMatches` |
+| 〃 | Lean に渡された、宣言した識別子と版の文献のファイルのチェックサムは、宣言と一致する | Lean | `RetrievesLiterature.checksumMatches` |
+| チェリーピックの条件 | agent のログは改変されていない | Agentのログを検証する（ブラックリストとの照合、ログの改変の検知） | `AgentLogIntact` |
+| 〃 | 利用者が渡した文献でなければ、宣言した使う文献は、agent のログにある検索の MCP ツールの結果に含まれている | Agentのログを検証する（検索の結果との照合） | `RetrievesLiterature.inSearchResults` |
+| 〃 | agent は、検索の MCP ツールを通さずに、文献を取得していない | Agentのログを検証する（ブラックリストとの照合、ログの改変の検知） | `RetrievesLiterature.noRetrievalOutsideSearch` |
+| 〃 | 利用者が渡した文献なら、宣言した使う文献（識別子と版）は、agent のログにある利用者の発言の URL と一致する | Agentのログを検証する（利用者の発言との照合） | `RetrievesLiterature.userGiven` |
+
+### 文献の参照
+
+**定義**: 文献 L の記載 Q を参照する（Lean: `RefersToEntry record L Q`）
+
+| 変数 | 役割 | Lean の型 | 中身 |
+|---|---|---|---|
+| L | 入力 | `DeclaredLiterature` | 文献 |
+| Q | 宣言 | `Entry` | 場所（表の行と列、本文の文、数式、図）、記載の種類、記載（値、引用する文、定義）、記載の意味（対象、指標、条件。表なら、行と列の見出し） |
+
+| 条件名 | 検証するもの | 検証器 | Lean |
+|---|---|---|---|
+| 共通の補題 | 共通の補題（L01）が成り立つ | （L01 の各行） | `L01` |
+| 文献の条件 | 宣言した場所について Lean に渡された記載は、宣言した記載と一致する（表の欄、引用した文） | Lean | `RefersToEntry.contentMatches` |
+| 〃 | 記載が表なら、Lean に渡された表の行と列の見出しは、宣言した意味（対象、指標、条件）と一致する | Lean | `RefersToEntry.headersMatch` |
+| 〃 | 記載が本文の文なら、引用した文は、宣言した意味を支えている | LLM as a judge | `RefersToEntry.sentenceSupportsMeaning` |
+| 〃 | 記載が図なら、図から読んだ値は、宣言した記載と一致する | なし（公理に置く） | `RefersToEntry.figureRead` |
+
+### 文献の利用
+
+**定義**: 参照した記載 Q を、用途 U に使う（Lean: `UsesEntry record Q U`）
+
+| 変数 | 役割 | Lean の型 | 中身 |
+|---|---|---|---|
+| Q | 入力 | `Entry` | 参照した記載 |
+| U | 宣言 | `Use` | 用途（比べる数、指標や手法の定義、データセットやコードの出典、設定値の出典、主張の根拠、引用する研究との違い）、設定値の出典のときの設定値、引用する研究との違いを言うときの違いの項目 |
+
+| 条件名 | 検証するもの | 検証器 | Lean |
+|---|---|---|---|
+| 共通の補題 | 共通の補題（L01）が成り立つ | （L01 の各行） | `L01` |
+| 文献の条件 | 用途が比べる数なら、Lean に渡されたこの研究のデータ、評価器、指標は、文献がその数を出したときのものと一致する | Lean | `UsesEntry.comparisonBasisMatches` |
+| 〃 | 用途がデータセット、コードの出典なら、Lean に渡された取得元とチェックサム（commit）は、文献が示すものと一致する | Lean | `UsesEntry.sourceMatches` |
+| 〃 | 用途が設定値の出典なら、宣言した設定値は、文献が示す値と一致する | Lean | `UsesEntry.settingMatches` |
+| 〃 | 用途が指標や手法の定義なら、実験コードは、文献が示す定義のとおりに書かれている | 形式化の忠実性検証（LLM as a judge） | `UsesEntry.definitionFollowed` |
+| 〃 | 用途が主張の根拠なら、引用した文は、論文の主張を支えている | LLM as a judge | `UsesEntry.claimSupported` |
+| 〃 | 用途が引用する研究との違いなら、Lean に渡されたこの研究の宣言は、宣言した違いの項目を除いて、引用する研究の宣言と一致する | Lean | `UsesEntry.declarationsDifferOnly` |
+| 〃 | 用途が引用する研究との違いなら、Lean に渡されたこの研究の実験コードは、宣言した違いの項目を除いて、引用する研究の実験コードと一致する | Lean | `UsesEntry.codeDiffersOnly` |
+
+## 論文執筆
+
+### 論文の作成
+
+**定義**: スキーマ J（主張の Lean の式、値、判定）から、論文 W を作る（Lean: `WritesPaper record J W`）
+
+| 変数 | 役割 | Lean の型 | 中身 |
+|---|---|---|---|
+| J | 入力 | `Schema` | 検証の結果を置いた commit のスキーマ |
+| W | 宣言 | `Paper` | 論文のファイル、メインの主張 |
+
+| 条件名 | 検証するもの | 検証器 | Lean |
+|---|---|---|---|
+| 共通の補題 | 共通の補題（L01）が成り立つ | （L01 の各行） | `L01` |
+| artifact への記録条件 | 論文の PDF は、workflow が、検証の結果を置いた commit でビルドしたものである | GitHub | `WritesPaper.builtFromVerifiedCommit` |
+| 工程間の一致の条件 | Lean に渡された、論文に埋め込まれた値のチェックサムと、スキーマの値のチェックサムが一致する | Lean | `WritesPaper.embeddedValuesMatch` |
+| 〃 | Lean に渡された、論文の本文（著者の欄と文献の一覧を除く）にある、埋め込み以外で書かれた数の個数は、0 である | Lean | `WritesPaper.noWrittenNumbers` |
+| 〃 | Lean に渡された、論文に埋め込まれた値のリンクの先のチェックサムは、検証の結果を置いた commit のスキーマの、その値の元の行の URL のチェックサムと一致する | Lean | `WritesPaper.linksMatch` |
+| 〃 | LLM as a judge は、論文が、スキーマ（主張の Lean の式、値、判定）の意味のとおりに書かれていると判定した | LLM as a judge | `WritesPaper.judgedSame` |
+| チェリーピックの条件 | Lean に渡された、論文に埋め込まれた値は、宣言したメインの主張の判定と、判定が真でない主張の番号を、すべて含む | Lean | `WritesPaper.verdictsIncluded` |

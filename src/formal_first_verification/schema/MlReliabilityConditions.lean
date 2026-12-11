@@ -60,17 +60,21 @@ def emptyChecksum : String := "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca
 def Data.isEmpty (d : Data) : Bool := d.checksum == some emptyChecksum
 
 /-- 実験コードの関数の、1 回の呼び出し（OS レベルの観測）。function は、関数の名前（ファイルの名前.関数の名前）。
-settings は、引数のうち、値が数、文字列、真偽、None のものの、名前と値（JSON の表記）。arguments は、渡された値（並びは要素に分ける）。
-returned は、戻り値（並びは要素に分ける。例外で抜けたら空）。raised は、例外で抜けたか。
-reads と writes は、その呼び出しの中で、中身をすべて読んだファイルと、書いたファイル。 -/
+settings は、引数のうち、値が数、文字列、真偽、None のものの、名前と値（JSON の表記）。numericSettings は、そのうち値が数のものの、名前と値。
+arguments は、渡された値（並びは要素に分ける）。returned は、戻り値（並びは要素に分ける。例外で抜けたら空）。raised は、例外で抜けたか。
+reads と writes は、その呼び出しの中で、中身をすべて読んだファイルと、書いたファイル。
+seed と generator は、その呼び出しの中で、乱数生成器に渡されたシード（渡していなければ none）と、使われた乱数生成器の名前（使っていなければ none）。 -/
 structure Call where
   function : String
   settings : List (String × String)
+  numericSettings : List (String × ℚ)
   arguments : List Data
   returned : List Data
   raised : Bool
   reads : List Data
   writes : List Data
+  seed : Option ℕ
+  generator : Option String
   deriving DecidableEq
 
 /-- 呼び出しの入力（渡された値と、読んだファイル）。 -/
@@ -153,7 +157,9 @@ structure CodeCheck where
 /-- agent のログの照合の結果。unanchoredToolCallCount は、hook の値が付いていない道具の呼び出しの数。
 mismatchedAnchorCount は、hook が足した値のうち、積み上がったログと合わないものの数。rewriteCount は、ログのブランチの、書き換えと削除の数。
 pushCountAfterRunStart は、実験の run の起動より後に、ログのブランチに足された数。checkedLocations は、照合した場所のブラックリスト。
-locationHits は、そのうち、道具の呼び出しの引数に現れた場所。contentHits は、そのうち、中身の行が道具の戻り値に現れた場所。 -/
+locationHits は、そのうち、道具の呼び出しの引数に現れた場所。contentHits は、そのうち、中身の行が道具の戻り値に現れた場所。
+searchResults は、検索の MCP ツールが返した文献（識別子と版）。retrievalsOutsideSearch は、検索の MCP ツールを通さずに文献を取得した呼び出しの数。
+userUrls は、利用者の発言にある URL（識別子と版に直したもの）。 -/
 structure AgentLogCheck where
   toolCallCount : ℕ
   unanchoredToolCallCount : ℕ
@@ -163,6 +169,9 @@ structure AgentLogCheck where
   checkedLocations : List String
   locationHits : List String
   contentHits : List String
+  searchResults : List String
+  retrievalsOutsideSearch : ℕ
+  userUrls : List String
   deriving DecidableEq
 
 /-- プロンプトのひな形の照合。template と placeholder は、照合に使ったひな形と、その中の、データを入れる印。
@@ -195,6 +204,95 @@ structure ChatTemplateCheck where
   thinking : Bool
   responseCount : ℕ
   mismatchedPromptCount : ℕ
+  deriving DecidableEq
+
+/-- モデルの層。kind は層の種類、size は大きさ。 -/
+structure Layer where
+  kind : String
+  size : List ℕ
+  deriving DecidableEq
+
+/-- 学習の関数の呼び出しで使われたもの。optimizer と optimizerSettings は、最適化手法の名前と設定値。loss は、損失関数。
+epochRows は、エポックごとの、入力の行の SHA-256。 -/
+structure TrainingCheck where
+  function : String
+  optimizer : String
+  optimizerSettings : List (String × String)
+  loss : String
+  epochRows : List (List String)
+  deriving DecidableEq
+
+/-- 推論の関数の呼び出しごとの、モデルの重みの SHA-256（呼び出しの前と後）と、推論のモード（"train" か "eval"）。 -/
+structure ModelState where
+  function : String
+  before : String
+  after : String
+  mode : String
+  deriving DecidableEq
+
+/-- selective inference 検証器の結果。corrected は、選択を条件付けて補正しているか。 -/
+structure SelectiveCheck where
+  function : String
+  corrected : Bool
+  deriving DecidableEq
+
+/-- 論文の照合の結果。source と mainClaim は、照合に使った、論文のファイルと、メインの主張の番号。buildCommit は、論文のビルドの run の commit。
+sourceMatchesBuildCommit は、ビルドに使った論文のファイルが、その commit のものと同じか。
+schemaMatchesVerificationOutput は、その commit のスキーマが、検証の workflow が出力したスキーマと同じか。
+embeddedValueChecksums と linkChecksums は、論文が使う埋め込みごとの、ビルドに使った定義の、書く文字と、リンクの先の SHA-256（埋め込みの名前との組）。
+schemaValueChecksums と sourceLineChecksums は、同じ名前について、その commit のスキーマから作り直した、書く文字と、元の行の URL の SHA-256。
+writtenNumbers は、本文（著者の欄と文献の一覧を除く）に、埋め込み以外で書かれた数。embeddedVerdicts と embeddedClaims は、判定と番号を埋め込んだ主張。
+nonTrueClaims は、メインの主張の下の主張のうち、判定が真でないもの。 -/
+structure PaperCheck where
+  source : String
+  mainClaim : String
+  buildCommit : String
+  sourceMatchesBuildCommit : Bool
+  schemaMatchesVerificationOutput : Bool
+  embeddedValueChecksums : List (String × String)
+  schemaValueChecksums : List (String × String)
+  linkChecksums : List (String × String)
+  sourceLineChecksums : List (String × String)
+  writtenNumbers : List String
+  embeddedVerdicts : List String
+  embeddedClaims : List String
+  nonTrueClaims : List String
+  deriving DecidableEq
+
+/-- 論文についての、LLM の判定。verdict は、"same"（スキーマの意味のとおりに書かれている）、"different"、"inconclusive" のどれか。 -/
+structure PaperJudgement where
+  verdict : String
+  reason : String
+  deriving DecidableEq
+
+/-- 取得した文献のファイル。source は、識別子と版。checksum は、SHA-256。 -/
+structure Literature where
+  source : String
+  checksum : String
+  deriving DecidableEq
+
+/-- 文献から読んだ記載。location は場所、content は記載、headers は表の行と列の見出し（表でなければ空）。 -/
+structure LiteratureEntry where
+  source : String
+  location : String
+  content : String
+  headers : List String
+  deriving DecidableEq
+
+/-- 文献についての判定。aspect は、"meaning"（引用した文が、宣言した意味を支える）、"definition"（実験コードが、文献の定義のとおりに書かれている）、
+"claim"（引用した文が、論文の主張を支える）のどれか。verdict は、"same"（そのとおり）、"different"、"inconclusive" のどれか。 -/
+structure LiteratureJudgement where
+  location : String
+  aspect : String
+  verdict : String
+  deriving DecidableEq
+
+/-- 文献との照合。aspect は、"comparison"（この研究のデータ、評価器、指標と、文献がその数を出したときのもの）、"source"（取得元とチェックサム）、
+"declaration"、"code"（引用する研究の宣言、実験コードとの比較）のどれか。differingItems は、違う項目。 -/
+structure LiteratureComparison where
+  location : String
+  aspect : String
+  differingItems : List String
   deriving DecidableEq
 
 /-! ## 宣言する値の型 -/
@@ -332,6 +430,128 @@ structure Aggregate where
   outputFile : String
   outputWriters : List String
 
+/-- 前処理について宣言する値。callCount は、呼び出しの数。seed と generator は、シードと乱数生成器の名前（乱数を使わなければ none）。 -/
+structure Preprocess where
+  function : DeclaredFunction
+  callCount : ℕ
+  seed : Option ℕ
+  generator : Option String
+  deriving DecidableEq
+
+/-- 分割について宣言する値。trainCount と testCount は、宣言した割合から決まる、訓練データとテストデータの件数。
+testDataLocation は、テストデータを含むファイルの URL またはパス（agent に閲覧させない場所）。 -/
+structure Split where
+  function : DeclaredFunction
+  callCount : ℕ
+  trainCount : ℕ
+  testCount : ℕ
+  testDataLocation : String
+  seed : Option ℕ
+  generator : Option String
+  deriving DecidableEq
+
+/-- 初期化について宣言する値。layers は、モデルの構造（層の種類と大きさ）。 -/
+structure Initialize where
+  function : DeclaredFunction
+  layers : List Layer
+  seed : Option ℕ
+  generator : Option String
+  deriving DecidableEq
+
+/-- 学習について宣言する値（関数の側）。optimizer と optimizerSettings は、最適化手法の名前と設定値。loss は、損失関数。 -/
+structure Training where
+  function : DeclaredFunction
+  optimizer : String
+  optimizerSettings : List (String × String)
+  loss : String
+  seed : Option ℕ
+  generator : Option String
+  deriving DecidableEq
+
+/-- 学習の設定値。settings は、引数（設定値）。epochs は、エポック数。
+ranges は、設定値をその場で生成する探索の、設定値の名前と範囲（下限、上限）。探索でなければ none。 -/
+structure TrainingSettings where
+  settings : List (String × String)
+  epochs : ℕ
+  ranges : Option (List (String × ℚ × ℚ))
+  deriving DecidableEq
+
+/-- モデル選択について宣言する値。trialFunction は、試行の関数。trialCount は、試行の回数。maximize は、選択の基準の指標が大きいほどよいか。
+選択の基準の指標の名前は、function の設定値に置く。 -/
+structure Selection where
+  function : DeclaredFunction
+  trialFunction : String
+  trialCount : ℕ
+  maximize : Bool
+  deriving DecidableEq
+
+/-- 保存と読み込みについて宣言する値。path は、保存先のパス。epoch は、保存する時点（エポック数）。 -/
+structure SaveLoad where
+  save : DeclaredFunction
+  load : DeclaredFunction
+  path : String
+  epoch : ℕ
+  deriving DecidableEq
+
+/-- 推論について宣言する値。mode は、推論のモード（"train" か "eval"）。targets は、目的変数の項目。 -/
+structure Inference where
+  function : DeclaredFunction
+  mode : String
+  targets : List String
+  seed : Option ℕ
+  generator : Option String
+  deriving DecidableEq
+
+/-- 統計的評価について宣言する値。candidateCount は、検定の前に選んだ候補の数（選んでいなければ none）。 -/
+structure StatisticalEvaluation where
+  function : DeclaredFunction
+  candidateCount : Option ℕ
+  deriving DecidableEq
+
+/-- スキーマ。commit は、検証の結果を置いた commit。 -/
+structure Schema where
+  commit : String
+  deriving DecidableEq
+
+/-- 論文。source は、論文のファイル。mainClaim は、メインの主張の番号。 -/
+structure Paper where
+  source : String
+  mainClaim : String
+  deriving DecidableEq
+
+/-- 使う文献。source は、識別子と版。checksum は、ファイルの SHA-256。givenByUser は、利用者が渡した文献か。 -/
+structure DeclaredLiterature where
+  source : String
+  checksum : String
+  givenByUser : Bool
+  deriving DecidableEq
+
+/-- 記載の種類。 -/
+inductive EntryKind where
+  | table | sentence | formula | figure
+  deriving DecidableEq
+
+/-- 参照する記載。location は、場所（表の行と列、本文の文、数式、図）。content は、記載（値、引用する文、定義）。
+meaning は、記載の意味（対象、指標、条件。表なら、行と列の見出し）。 -/
+structure Entry where
+  location : String
+  kind : EntryKind
+  content : String
+  meaning : List String
+  deriving DecidableEq
+
+/-- 文献の用途。 -/
+inductive Purpose where
+  | comparison | definition | source | setting | claim | difference
+  deriving DecidableEq
+
+/-- 用途。value は、設定値の出典のときの、宣言した設定値（ほかは空）。differences は、引用する研究との違いを言うときの、違いの項目（ほかは空）。 -/
+structure Use where
+  purpose : Purpose
+  value : String
+  differences : List String
+  deriving DecidableEq
+
 /-- 推論サーバーについて観測した値。 -/
 structure ServerRecord where
   archive : DownloadedFile
@@ -370,7 +590,9 @@ structure Exchange where
 
 /-! ## Lean に渡された記録 -/
 
-/-- 検証器から Lean に渡された値のすべて（Values.lean に書く）。declaredCommit だけは、宣言の値。 -/
+/-- 検証器から Lean に渡された値のすべて（Values.lean に書く）。declaredCommit だけは、宣言の値。
+rows は、値の場所ごとの、行の SHA-256（行に分けられる値だけ）。statisticRows は、前処理の関数ごとの、統計量の計算に使った行の SHA-256。
+modelStructures は、モデルの場所ごとの構造。trialScores は、試行の場所ごとの、選択の基準の指標の値。saveEpochs は、保存の関数の呼び出しごとの、その時点のエポック数。 -/
 structure Record where
   artifact : Artifact
   downloadedArtifactDigest : String
@@ -399,6 +621,20 @@ structure Record where
   experimentRunCount : ℕ
   runValueCheck : RunValueCheck
   agentLog : AgentLogCheck
+  rows : List (String × List String)
+  statisticRows : List (String × List String)
+  modelStructures : List (String × List Layer)
+  trainingChecks : List TrainingCheck
+  trialScores : List (String × ℚ)
+  saveEpochs : List (String × ℕ)
+  modelStates : List ModelState
+  selectiveChecks : List SelectiveCheck
+  paperCheck : PaperCheck
+  paperJudgement : PaperJudgement
+  literatureDownloads : List Literature
+  literatureEntries : List LiteratureEntry
+  literatureJudgements : List LiteratureJudgement
+  literatureComparisons : List LiteratureComparison
 
 /-- 関数 f の呼び出し（呼んだ順）。 -/
 abbrev Record.callsOf (record : Record) (f : String) : List Call := record.calls.filter (·.function == f)
@@ -409,6 +645,10 @@ abbrev Record.exchangesOf (record : Record) (f : String) : List Exchange := reco
 /-- フォルダ folder を、operation（"read" か "write"）した関数と、ファイルの数。 -/
 abbrev Record.operationsOn (record : Record) (operation folder : String) : List (String × ℕ) :=
   (record.folderOperations.filter (fun o => o.operation == operation && o.folder == folder)).map (fun o => (o.function, o.fileCount))
+
+/-- 値の集まり ds の、行の SHA-256。 -/
+abbrev Record.rowsOf (record : Record) (ds : List Data) : List String :=
+  ds.flatMap (fun d => (List.lookup d.location record.rows).getD [])
 
 /-- 関数 f の呼び出しで、入力に xs の i 番目があり、出力に ys の i 番目があるものが、どの i にもある。 -/
 abbrev CallsMap (record : Record) (f : String) (input output : Call → List Data) (xs ys : List Data) : Prop :=
@@ -422,7 +662,7 @@ opaque ParsedFromArtifact {α : Type} (artifact : Artifact) (value : α) : Prop
 /-- Lean に渡すその値は、読んだ値を、機械的に直したものである。 -/
 opaque ConvertedMechanically {α : Type} (value : α) : Prop
 
-/-- 実験のプロセスの値（実験コードの関数の呼び出し（引数、戻り値）、読み書きしたファイル、書き込んだ関数、接続先）は、OS レベルで観測され、artifact に記録される。 -/
+/-- 実験のプロセスの値（実験コードの関数の呼び出し（引数、戻り値、シード、乱数生成器）、読み書きしたファイル、書き込んだ関数、接続先）は、OS レベルで観測され、artifact に記録される。 -/
 opaque ProcessObserved (artifact : Artifact) : Prop
 
 /-! ## 共通の補題（L01） -/
@@ -493,6 +733,16 @@ abbrev AgentLogIntact (record : Record) : Prop :=
 abbrev AgentDidNotView (record : Record) (l : String) : Prop :=
   AgentLogIntact record ∧ 0 < record.agentLog.pushCountAfterRunStart ∧ l ∈ record.agentLog.checkedLocations
   ∧ l ∉ record.agentLog.locationHits ∧ l ∉ record.agentLog.contentHits
+
+/-- Lean に渡された、関数 f の呼び出しのシードは、宣言と一致する（宣言が none なら、シードを渡していない）。 -/
+abbrev SeedMatches (record : Record) (f : String) (seed : Option ℕ) : Prop := ∀ c ∈ record.callsOf f, c.seed = seed
+
+/-- Lean に渡された、関数 f の呼び出しで使われた乱数生成器の名前は、宣言と一致する（宣言が none なら、乱数生成器を使っていない）。 -/
+abbrev GeneratorMatches (record : Record) (f : String) (generator : Option String) : Prop :=
+  ∀ c ∈ record.callsOf f, c.generator = generator
+
+/-- リポジトリの本番の run の評価指標の値は、失敗したものも含めて、そのまま渡されている。 -/
+abbrev RunValuesPassed (record : Record) : Prop := record.runValueCheck.passedRunCount = record.experimentRunCount
 
 /-! ## 計算環境 -/
 
@@ -600,6 +850,49 @@ abbrev LoadsDataset (record : Record) (Z : DownloadedDataset) (F : Load) (Y : Li
   ∧ LoadsDataset.fileUnchanged record Z ∧ LoadsDataset.fieldsDeclared F Y
   ∧ LoadsDataset.answerReadOnlyByDeclared record F ∧ LoadsDataset.testDataNotViewed record F
 
+namespace Preprocesses
+abbrev parsed (record : Record) : Prop := ParsedFromArtifact record.artifact record.calls
+abbrev converted (record : Record) : Prop := ConvertedMechanically record.calls
+abbrev callCountMatches (record : Record) (F : Preprocess) : Prop := (record.callsOf F.function.name).length = F.callCount
+abbrev callMaps (record : Record) (X : List Data) (F : Preprocess) (Y : List Data) : Prop :=
+  ∃ c ∈ record.calls, c.function = F.function.name ∧ (∀ x ∈ X, x ∈ c.inputs) ∧ c.returned = Y
+abbrev statisticsWithoutTest (record : Record) (F : Preprocess) (T : List Data) : Prop :=
+  (List.lookup F.function.name record.statisticRows).isSome
+  ∧ ∀ rows ∈ (List.lookup F.function.name record.statisticRows).toList, ∀ r ∈ record.rowsOf T, r ∉ rows
+end Preprocesses
+
+/-- データセット X を、関数 F で前処理し、データセット Y を得る（T は、テストデータ）。 -/
+abbrev Preprocesses (record : Record) (X : List Data) (F : Preprocess) (Y T : List Data) : Prop :=
+  L01 record ∧ ProcessObserved record.artifact ∧ Preprocesses.parsed record ∧ Preprocesses.converted record
+  ∧ Specification record F.function.specification
+  ∧ Preprocesses.callCountMatches record F ∧ F.function.settingsMatch record
+  ∧ Preprocesses.callMaps record X F Y ∧ Preprocesses.statisticsWithoutTest record F T
+  ∧ SeedMatches record F.function.name F.seed ∧ GeneratorMatches record F.function.name F.generator
+
+namespace Splits
+abbrev parsed (record : Record) : Prop := ParsedFromArtifact record.artifact record.calls
+abbrev converted (record : Record) : Prop := ConvertedMechanically record.calls
+abbrev callCountMatches (record : Record) (F : Split) : Prop := (record.callsOf F.function.name).length = F.callCount
+abbrev callMaps (record : Record) (X : List Data) (F : Split) (Y₁ Y₂ : List Data) : Prop :=
+  ∃ c ∈ record.calls, c.function = F.function.name ∧ (∀ x ∈ X, x ∈ c.inputs) ∧ c.returned = Y₁ ++ Y₂
+abbrev outputRowsFromInput (record : Record) (X Y₁ Y₂ : List Data) : Prop :=
+  ∀ r ∈ record.rowsOf (Y₁ ++ Y₂), r ∈ record.rowsOf X
+abbrev noOverlap (record : Record) (Y₁ Y₂ : List Data) : Prop := ∀ r ∈ record.rowsOf Y₁, r ∉ record.rowsOf Y₂
+abbrev allRowsUsed (record : Record) (X Y₁ Y₂ : List Data) : Prop := (record.rowsOf (Y₁ ++ Y₂)).Perm (record.rowsOf X)
+abbrev countsMatch (record : Record) (F : Split) (Y₁ Y₂ : List Data) : Prop :=
+  (record.rowsOf Y₁).length = F.trainCount ∧ (record.rowsOf Y₂).length = F.testCount
+abbrev testDataNotViewed (record : Record) (F : Split) : Prop := AgentDidNotView record F.testDataLocation
+end Splits
+
+/-- データセット X を、関数 F で分割し、訓練データ Y₁ とテストデータ Y₂ を得る。 -/
+abbrev Splits (record : Record) (X : List Data) (F : Split) (Y₁ Y₂ : List Data) : Prop :=
+  L01 record ∧ ProcessObserved record.artifact ∧ Splits.parsed record ∧ Splits.converted record
+  ∧ Specification record F.function.specification
+  ∧ Splits.callCountMatches record F ∧ F.function.settingsMatch record
+  ∧ Splits.callMaps record X F Y₁ Y₂ ∧ Splits.outputRowsFromInput record X Y₁ Y₂ ∧ Splits.countsMatch record F Y₁ Y₂
+  ∧ Splits.noOverlap record Y₁ Y₂ ∧ Splits.testDataNotViewed record F ∧ Splits.allRowsUsed record X Y₁ Y₂
+  ∧ SeedMatches record F.function.name F.seed ∧ GeneratorMatches record F.function.name F.generator
+
 /-! ## モデル -/
 
 namespace DownloadsModel
@@ -616,7 +909,125 @@ abbrev DownloadsModel (record : Record) (M Z : DownloadedFile) : Prop :=
   L01 record ∧ DownloadsModel.recorded record.artifact ∧ DownloadsModel.parsed record ∧ DownloadsModel.converted record
   ∧ DownloadsModel.locationMatches M Z ∧ DownloadsModel.checksumMatches M Z ∧ DownloadsModel.inRecord record Z
 
+namespace InitializesModel
+abbrev parsed (record : Record) : Prop := ParsedFromArtifact record.artifact record.calls
+abbrev converted (record : Record) : Prop := ConvertedMechanically record.calls
+abbrev callMaps (record : Record) (F : Initialize) (Z : Option DownloadedFile) (M : Data) : Prop :=
+  ∃ c ∈ record.calls, c.function = F.function.name
+    ∧ (∀ z ∈ Z.toList, ∃ d ∈ c.reads, d.checksum = some z.checksum) ∧ M ∈ c.returned
+abbrev layersMatch (record : Record) (F : Initialize) (M : Data) : Prop :=
+  List.lookup M.location record.modelStructures = some F.layers
+end InitializesModel
+
+/-- 関数 F でモデルを初期化し、モデル M を得る（重みを読む場合は、ファイル Z から。読まなければ none）。 -/
+abbrev InitializesModel (record : Record) (F : Initialize) (Z : Option DownloadedFile) (M : Data) : Prop :=
+  L01 record ∧ ProcessObserved record.artifact ∧ InitializesModel.parsed record ∧ InitializesModel.converted record
+  ∧ Specification record F.function.specification ∧ F.function.settingsMatch record
+  ∧ InitializesModel.callMaps record F Z M ∧ InitializesModel.layersMatch record F M
+  ∧ SeedMatches record F.function.name F.seed ∧ GeneratorMatches record F.function.name F.generator
+
+/-! ## 学習 -/
+
+namespace Trains
+abbrev parsed (record : Record) : Prop := ParsedFromArtifact record.artifact record.calls
+abbrev converted (record : Record) : Prop := ConvertedMechanically record.calls
+abbrev settingsMatch (record : Record) (F : Training) (θ : TrainingSettings) : Prop :=
+  ∀ c ∈ record.callsOf F.function.name, ∀ s ∈ θ.settings, s ∈ c.settings
+abbrev optimizerMatches (record : Record) (F : Training) : Prop :=
+  ∃ k ∈ record.trainingChecks, k.function = F.function.name ∧ k.optimizer = F.optimizer
+    ∧ k.optimizerSettings = F.optimizerSettings ∧ k.loss = F.loss
+abbrev settingsInRanges (record : Record) (F : Training) (θ : TrainingSettings) : Prop :=
+  ∀ ranges ∈ θ.ranges.toList, ∀ c ∈ record.callsOf F.function.name, ∀ r ∈ ranges,
+    ∃ v ∈ (List.lookup r.1 c.numericSettings).toList, r.2.1 ≤ v ∧ v ≤ r.2.2
+abbrev callMaps (record : Record) (M : Data) (D : List Data) (F : Training) (M' : Data) : Prop :=
+  ∃ c ∈ record.calls, c.function = F.function.name ∧ M ∈ c.inputs ∧ (∀ d ∈ D, d ∈ c.inputs) ∧ M' ∈ c.returned
+abbrev noTestRows (record : Record) (F : Training) (T : List Data) : Prop :=
+  ∀ k ∈ record.trainingChecks, k.function = F.function.name → ∀ e ∈ k.epochRows, ∀ r ∈ record.rowsOf T, r ∉ e
+abbrev epochCountMatches (record : Record) (F : Training) (θ : TrainingSettings) : Prop :=
+  ∀ k ∈ record.trainingChecks, k.function = F.function.name → k.epochRows.length = θ.epochs
+abbrev epochRowsMatch (record : Record) (D : List Data) (F : Training) : Prop :=
+  ∀ k ∈ record.trainingChecks, k.function = F.function.name → ∀ e ∈ k.epochRows, e.Perm (record.rowsOf D)
+end Trains
+
+/-- モデル M を、データ D で、関数 F（設定値 θ）で学習し、モデル M′ を得る（T は、テストデータ）。 -/
+abbrev Trains (record : Record) (M : Data) (D : List Data) (F : Training) (θ : TrainingSettings) (T : List Data) (M' : Data) : Prop :=
+  L01 record ∧ ProcessObserved record.artifact ∧ Trains.parsed record ∧ Trains.converted record
+  ∧ Specification record F.function.specification
+  ∧ Trains.settingsMatch record F θ ∧ Trains.optimizerMatches record F ∧ Trains.settingsInRanges record F θ
+  ∧ Trains.callMaps record M D F M' ∧ Trains.noTestRows record F T
+  ∧ Trains.epochCountMatches record F θ ∧ Trains.epochRowsMatch record D F
+  ∧ SeedMatches record F.function.name F.seed ∧ GeneratorMatches record F.function.name F.generator
+
+namespace SelectsModel
+abbrev parsed (record : Record) : Prop := ParsedFromArtifact record.artifact record.calls
+abbrev converted (record : Record) : Prop := ConvertedMechanically record.calls
+abbrev trialCountMatches (record : Record) (F : Selection) : Prop := (record.callsOf F.trialFunction).length = F.trialCount
+abbrev trialsPassed (record : Record) (Θ : List Data) (F : Selection) : Prop :=
+  (record.callsOf F.trialFunction).length = Θ.length ∧ ∀ c ∈ record.callsOf F.trialFunction, ∀ r ∈ c.returned, r ∈ Θ
+abbrev callMaps (record : Record) (Θ : List Data) (F : Selection) (M : Data) : Prop :=
+  ∃ c ∈ record.calls, c.function = F.function.name ∧ (∀ t ∈ Θ, t ∈ c.inputs) ∧ M ∈ c.returned
+abbrev noTestRows (record : Record) (F : Selection) (T : List Data) : Prop :=
+  ∀ c ∈ record.callsOf F.function.name, ∀ r ∈ record.rowsOf T, r ∉ record.rowsOf c.inputs
+abbrev bestSelected (record : Record) (Θ : List Data) (F : Selection) (M : Data) : Prop :=
+  M ∈ Θ ∧ (∀ t ∈ Θ, (List.lookup t.location record.trialScores).isSome)
+  ∧ ∀ s ∈ (List.lookup M.location record.trialScores).toList, ∀ t ∈ Θ, ∀ u ∈ (List.lookup t.location record.trialScores).toList,
+      (F.maximize = true → u ≤ s) ∧ (F.maximize = false → s ≤ u)
+end SelectsModel
+
+/-- 試行の集まり Θ から、関数 F でモデルを選択し、モデル M を得る（T は、テストデータ）。 -/
+abbrev SelectsModel (record : Record) (Θ : List Data) (F : Selection) (T : List Data) (M : Data) : Prop :=
+  L01 record ∧ ProcessObserved record.artifact ∧ SelectsModel.parsed record ∧ SelectsModel.converted record
+  ∧ Specification record F.function.specification ∧ F.function.settingsMatch record
+  ∧ SelectsModel.bestSelected record Θ F M ∧ SelectsModel.callMaps record Θ F M ∧ SelectsModel.noTestRows record F T
+  ∧ SelectsModel.trialCountMatches record F ∧ SelectsModel.trialsPassed record Θ F
+
+namespace SavesAndLoadsModel
+abbrev parsed (record : Record) : Prop := ParsedFromArtifact record.artifact record.calls
+abbrev converted (record : Record) : Prop := ConvertedMechanically record.calls
+abbrev saveMaps (record : Record) (M : Data) (F : SaveLoad) : Prop :=
+  ∃ c ∈ record.calls, c.function = F.save.name ∧ M ∈ c.inputs ∧ ∃ w ∈ c.writes, w.location = F.path
+abbrev loadMaps (record : Record) (F : SaveLoad) (M' : Data) : Prop :=
+  ∃ c ∈ record.calls, c.function = F.load.name ∧ (∃ r ∈ c.reads, r.location = F.path) ∧ M' ∈ c.returned
+abbrev saveEpochMatches (record : Record) (F : SaveLoad) : Prop :=
+  (record.saveEpochs.filter (·.1 == F.save.name)).length = (record.callsOf F.save.name).length
+  ∧ ∀ p ∈ record.saveEpochs, p.1 = F.save.name → p.2 = F.epoch
+abbrev savedFileLoaded (record : Record) (F : SaveLoad) : Prop :=
+  ∀ c ∈ record.callsOf F.save.name, ∀ w ∈ c.writes, w.location = F.path →
+    ∀ c' ∈ record.callsOf F.load.name, ∀ r ∈ c'.reads, r.location = F.path → r.checksum = w.checksum
+end SavesAndLoadsModel
+
+/-- モデル M を、関数 F で保存し、読み込み、モデル M′ を得る。 -/
+abbrev SavesAndLoadsModel (record : Record) (M : Data) (F : SaveLoad) (M' : Data) : Prop :=
+  L01 record ∧ ProcessObserved record.artifact ∧ SavesAndLoadsModel.parsed record ∧ SavesAndLoadsModel.converted record
+  ∧ Specification record F.save.specification ∧ Specification record F.load.specification
+  ∧ F.save.settingsMatch record ∧ F.load.settingsMatch record
+  ∧ SavesAndLoadsModel.saveMaps record M F ∧ SavesAndLoadsModel.loadMaps record F M'
+  ∧ SavesAndLoadsModel.savedFileLoaded record F ∧ SavesAndLoadsModel.saveEpochMatches record F
+
 /-! ## 推論 -/
+
+namespace Infers
+abbrev parsed (record : Record) : Prop := ParsedFromArtifact record.artifact record.calls
+abbrev converted (record : Record) : Prop := ConvertedMechanically record.calls
+abbrev callMaps (record : Record) (M : Data) (D : List Data) (F : Inference) (Yhat : List Data) : Prop :=
+  ∃ c ∈ record.calls, c.function = F.function.name ∧ M ∈ c.inputs ∧ (∀ d ∈ D, d ∈ c.inputs) ∧ c.returned = Yhat
+abbrev noTargetsInInput (D : List Data) (F : Inference) : Prop := ∀ d ∈ D, ∀ t ∈ F.targets, t ∉ d.fields
+abbrev modelUnchanged (record : Record) (F : Inference) : Prop :=
+  (record.modelStates.filter (·.function == F.function.name)).length = (record.callsOf F.function.name).length
+  ∧ ∀ s ∈ record.modelStates, s.function = F.function.name → s.before = s.after
+abbrev modeMatches (record : Record) (F : Inference) : Prop :=
+  ∀ s ∈ record.modelStates, s.function = F.function.name → s.mode = F.mode
+end Infers
+
+/-- モデル M で、データ D を、関数 F で推論し、予測値 Ŷ（Yhat）を得る。 -/
+abbrev Infers (record : Record) (M : Data) (D : List Data) (F : Inference) (Yhat : List Data) : Prop :=
+  L01 record ∧ ProcessObserved record.artifact ∧ Infers.parsed record ∧ Infers.converted record
+  ∧ Specification record F.function.specification ∧ F.function.settingsMatch record
+  ∧ Infers.callMaps record M D F Yhat ∧ Infers.noTargetsInInput D F
+  ∧ Infers.modelUnchanged record F ∧ Infers.modeMatches record F
+  ∧ SeedMatches record F.function.name F.seed ∧ GeneratorMatches record F.function.name F.generator
+
+/-! ## 推論（LLM） -/
 
 namespace RunsInferenceServer
 opaque archiveRecorded (artifact : Artifact) : Prop
@@ -808,7 +1219,6 @@ abbrev converted (record : Record) : Prop :=
   ConvertedMechanically record.calls ∧ ConvertedMechanically record.fileWriters ∧ ConvertedMechanically record.outputs
 abbrev callMaps (record : Record) (V : List Data) (F : Aggregate) (G : Data) : Prop :=
   ∃ c ∈ record.calls, c.function = F.function.name ∧ (∀ v ∈ V, v ∈ c.inputs) ∧ G ∈ c.returned
-abbrev runValuesPassed (record : Record) : Prop := record.runValueCheck.passedRunCount = record.experimentRunCount
 abbrev runCountMatches (record : Record) (F : Aggregate) : Prop := record.experimentRunCount = F.runCount
 abbrev computedAsDeclared (V : List Data) (F : Aggregate) (G : Data) : Prop :=
   (∀ v ∈ V, v.number.isSome) ∧ G.number.isSome
@@ -822,7 +1232,117 @@ end Aggregates
 abbrev Aggregates (record : Record) (V : List Data) (F : Aggregate) (G : Data) : Prop :=
   L01 record ∧ ProcessObserved record.artifact ∧ Aggregates.parsed record ∧ Aggregates.converted record
   ∧ Specification record F.function.specification ∧ F.function.settingsMatch record
-  ∧ Aggregates.callMaps record V F G ∧ Aggregates.runValuesPassed record ∧ Aggregates.runCountMatches record F
+  ∧ Aggregates.callMaps record V F G ∧ RunValuesPassed record ∧ Aggregates.runCountMatches record F
   ∧ Aggregates.computedAsDeclared V F G ∧ Aggregates.valueOutput record F G ∧ Aggregates.outputWritersMatch record F
+
+namespace EvaluatesStatistically
+abbrev parsed (record : Record) : Prop := ParsedFromArtifact record.artifact record.calls
+abbrev converted (record : Record) : Prop := ConvertedMechanically record.calls
+abbrev callMaps (record : Record) (V : List Data) (F : StatisticalEvaluation) (B : Data) : Prop :=
+  ∃ c ∈ record.calls, c.function = F.function.name ∧ (∀ v ∈ V, v ∈ c.inputs) ∧ B ∈ c.returned
+abbrev selectionCorrected (record : Record) (F : StatisticalEvaluation) : Prop :=
+  F.candidateCount.isSome = true → ∃ k ∈ record.selectiveChecks, k.function = F.function.name ∧ k.corrected = true
+end EvaluatesStatistically
+
+/-- 評価指標の値の集まり V を、関数 F で統計的に評価し、結果 B を得る。 -/
+abbrev EvaluatesStatistically (record : Record) (V : List Data) (F : StatisticalEvaluation) (B : Data) : Prop :=
+  L01 record ∧ ProcessObserved record.artifact ∧ EvaluatesStatistically.parsed record ∧ EvaluatesStatistically.converted record
+  ∧ Specification record F.function.specification ∧ F.function.settingsMatch record
+  ∧ EvaluatesStatistically.callMaps record V F B ∧ RunValuesPassed record ∧ EvaluatesStatistically.selectionCorrected record F
+
+/-! ## 文献 -/
+
+namespace RetrievesLiterature
+/-- 検索の MCP ツールが受けた値と返した値は、agent の実行環境で観測され、hook によって GitHub の agent のログに記録される。 -/
+opaque searchRecorded : Prop
+/-- 実験の前に取得した文献のファイルの値（識別子と版、ファイルのチェックサム）は、プロセスの外で観測され、artifact に記録される。 -/
+opaque recorded (artifact : Artifact) : Prop
+abbrev parsed (record : Record) : Prop := ParsedFromArtifact record.artifact record.literatureDownloads
+abbrev converted (record : Record) : Prop := ConvertedMechanically record.literatureDownloads
+abbrev sourceMatches (record : Record) (L : DeclaredLiterature) : Prop := ∃ d ∈ record.literatureDownloads, d.source = L.source
+abbrev checksumMatches (record : Record) (L : DeclaredLiterature) : Prop :=
+  ∀ d ∈ record.literatureDownloads, d.source = L.source → d.checksum = L.checksum
+abbrev inSearchResults (record : Record) (L : DeclaredLiterature) : Prop :=
+  L.givenByUser = false → L.source ∈ record.agentLog.searchResults
+abbrev noRetrievalOutsideSearch (record : Record) : Prop := record.agentLog.retrievalsOutsideSearch = 0
+abbrev userGiven (record : Record) (L : DeclaredLiterature) : Prop := L.givenByUser = true → L.source ∈ record.agentLog.userUrls
+end RetrievesLiterature
+
+/-- AIRAS の検索の MCP ツールから、文献 L を取得する。 -/
+abbrev RetrievesLiterature (record : Record) (L : DeclaredLiterature) : Prop :=
+  L01 record ∧ RetrievesLiterature.searchRecorded ∧ RetrievesLiterature.recorded record.artifact
+  ∧ RetrievesLiterature.parsed record ∧ RetrievesLiterature.converted record
+  ∧ RetrievesLiterature.sourceMatches record L ∧ RetrievesLiterature.checksumMatches record L
+  ∧ AgentLogIntact record ∧ RetrievesLiterature.inSearchResults record L ∧ RetrievesLiterature.noRetrievalOutsideSearch record
+  ∧ RetrievesLiterature.userGiven record L
+
+namespace RefersToEntry
+abbrev contentMatches (record : Record) (L : DeclaredLiterature) (Q : Entry) : Prop :=
+  ∃ e ∈ record.literatureEntries, e.source = L.source ∧ e.location = Q.location ∧ e.content = Q.content
+abbrev headersMatch (record : Record) (L : DeclaredLiterature) (Q : Entry) : Prop :=
+  Q.kind = EntryKind.table →
+    ∃ e ∈ record.literatureEntries, e.source = L.source ∧ e.location = Q.location ∧ e.headers = Q.meaning
+abbrev sentenceSupportsMeaning (record : Record) (Q : Entry) : Prop :=
+  Q.kind = EntryKind.sentence →
+    ∃ j ∈ record.literatureJudgements, j.location = Q.location ∧ j.aspect = "meaning" ∧ j.verdict = "same"
+/-- 図から読んだ値は、記載 content と一致する（検証器なし。公理に置く）。 -/
+opaque figureValueRead (location content : String) : Prop
+abbrev figureRead (Q : Entry) : Prop := Q.kind = EntryKind.figure → figureValueRead Q.location Q.content
+end RefersToEntry
+
+/-- 文献 L の記載 Q を参照する。 -/
+abbrev RefersToEntry (record : Record) (L : DeclaredLiterature) (Q : Entry) : Prop :=
+  L01 record ∧ RefersToEntry.contentMatches record L Q ∧ RefersToEntry.headersMatch record L Q
+  ∧ RefersToEntry.sentenceSupportsMeaning record Q ∧ RefersToEntry.figureRead Q
+
+namespace UsesEntry
+abbrev comparisonBasisMatches (record : Record) (Q : Entry) (U : Use) : Prop :=
+  U.purpose = Purpose.comparison →
+    ∃ k ∈ record.literatureComparisons, k.location = Q.location ∧ k.aspect = "comparison" ∧ k.differingItems = []
+abbrev sourceMatches (record : Record) (Q : Entry) (U : Use) : Prop :=
+  U.purpose = Purpose.source →
+    ∃ k ∈ record.literatureComparisons, k.location = Q.location ∧ k.aspect = "source" ∧ k.differingItems = []
+abbrev settingMatches (Q : Entry) (U : Use) : Prop := U.purpose = Purpose.setting → U.value = Q.content
+abbrev definitionFollowed (record : Record) (Q : Entry) (U : Use) : Prop :=
+  U.purpose = Purpose.definition →
+    ∃ j ∈ record.literatureJudgements, j.location = Q.location ∧ j.aspect = "definition" ∧ j.verdict = "same"
+abbrev claimSupported (record : Record) (Q : Entry) (U : Use) : Prop :=
+  U.purpose = Purpose.claim →
+    ∃ j ∈ record.literatureJudgements, j.location = Q.location ∧ j.aspect = "claim" ∧ j.verdict = "same"
+abbrev declarationsDifferOnly (record : Record) (Q : Entry) (U : Use) : Prop :=
+  U.purpose = Purpose.difference →
+    ∃ k ∈ record.literatureComparisons, k.location = Q.location ∧ k.aspect = "declaration" ∧ ∀ i ∈ k.differingItems, i ∈ U.differences
+abbrev codeDiffersOnly (record : Record) (Q : Entry) (U : Use) : Prop :=
+  U.purpose = Purpose.difference →
+    ∃ k ∈ record.literatureComparisons, k.location = Q.location ∧ k.aspect = "code" ∧ ∀ i ∈ k.differingItems, i ∈ U.differences
+end UsesEntry
+
+/-- 参照した記載 Q を、用途 U に使う。 -/
+abbrev UsesEntry (record : Record) (Q : Entry) (U : Use) : Prop :=
+  L01 record ∧ UsesEntry.comparisonBasisMatches record Q U ∧ UsesEntry.sourceMatches record Q U
+  ∧ UsesEntry.settingMatches Q U ∧ UsesEntry.definitionFollowed record Q U ∧ UsesEntry.claimSupported record Q U
+  ∧ UsesEntry.declarationsDifferOnly record Q U ∧ UsesEntry.codeDiffersOnly record Q U
+
+/-! ## 論文執筆 -/
+
+namespace WritesPaper
+abbrev builtFromVerifiedCommit (record : Record) (J : Schema) (W : Paper) : Prop :=
+  record.paperCheck.source = W.source ∧ record.paperCheck.buildCommit = J.commit
+  ∧ record.paperCheck.sourceMatchesBuildCommit = true ∧ record.paperCheck.schemaMatchesVerificationOutput = true
+abbrev embeddedValuesMatch (record : Record) : Prop :=
+  record.paperCheck.embeddedValueChecksums = record.paperCheck.schemaValueChecksums
+abbrev noWrittenNumbers (record : Record) : Prop := record.paperCheck.writtenNumbers = []
+abbrev linksMatch (record : Record) : Prop := record.paperCheck.linkChecksums = record.paperCheck.sourceLineChecksums
+abbrev judgedSame (record : Record) : Prop := record.paperJudgement.verdict = "same"
+abbrev verdictsIncluded (record : Record) (W : Paper) : Prop :=
+  record.paperCheck.mainClaim = W.mainClaim ∧ W.mainClaim ∈ record.paperCheck.embeddedVerdicts
+  ∧ ∀ c ∈ record.paperCheck.nonTrueClaims, c ∈ record.paperCheck.embeddedClaims
+end WritesPaper
+
+/-- スキーマ J（主張の Lean の式、値、判定）から、論文 W を作る。 -/
+abbrev WritesPaper (record : Record) (J : Schema) (W : Paper) : Prop :=
+  L01 record ∧ WritesPaper.builtFromVerifiedCommit record J W ∧ WritesPaper.embeddedValuesMatch record
+  ∧ WritesPaper.noWrittenNumbers record ∧ WritesPaper.linksMatch record ∧ WritesPaper.judgedSame record
+  ∧ WritesPaper.verdictsIncluded record W
 
 end MlReliabilityConditions
