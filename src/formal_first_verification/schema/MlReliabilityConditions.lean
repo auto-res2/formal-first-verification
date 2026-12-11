@@ -11,7 +11,7 @@ namespace MlReliabilityConditions
 /-- 1 回の実行の artifact。GitHub が記録した digest で指す。中身は Lean の外にある。 -/
 structure Artifact where
   digest : String
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- データの項目の、名前、型、件数、1 件の形。表のデータでは、列が項目に当たる。 -/
 structure Field where
@@ -19,7 +19,7 @@ structure Field where
   type : String
   count : ℕ
   shape : List ℕ
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 宣言するデータセット。location は、URL またはパス。checksum は、ファイルの SHA-256。 -/
 structure Dataset where
@@ -27,7 +27,7 @@ structure Dataset where
   location : String
   checksum : String
   fields : List Field
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 実験の前にダウンロードしたデータセットのファイル。path は、手元のパス。rows は、行ごとの、値を決まった形の JSON に直したものの SHA-256。 -/
 structure DownloadedDataset where
@@ -36,13 +36,13 @@ structure DownloadedDataset where
   fields : List Field
   path : String
   rows : List String
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 実験の前にダウンロードしたファイル（モデル、推論サーバーのアーカイブ）。location は、URL またはパス。checksum は、SHA-256。 -/
 structure DownloadedFile where
   location : String
   checksum : String
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 記録した値。location は、ファイルなら手元のパス、メモリの値なら場所。checksum は、中身の SHA-256（ファイル、文字列、bytes、配列。読めなければ none）。
 number は、数の値（数でなければ none）。fields は、表や辞書の値の、項目の名前（ほかは空）。 -/
@@ -51,7 +51,7 @@ structure Data where
   checksum : Option String
   number : Option ℚ
   fields : List String
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 長さ 0 のバイト列の SHA-256。中身が空の値は、checksum がこれである。 -/
 def emptyChecksum : String := "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -75,7 +75,7 @@ structure Call where
   writes : List Data
   seed : Option ℕ
   generator : Option String
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 呼び出しの入力（渡された値と、読んだファイル）。 -/
 abbrev Call.inputs (c : Call) : List Data := c.arguments ++ c.reads
@@ -86,13 +86,13 @@ structure FolderOperation where
   folder : String
   function : String
   fileCount : ℕ
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 宣言する、フォルダの読み書き。functions は、読み書きしてよい関数と、ファイルの数。 -/
 structure FolderUse where
   folder : String
   functions : List (String × ℕ)
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 宣言する関数。name は、実験コードの関数の名前（ファイルの名前.関数の名前）。specification は、その仕様 S の名前。
 settings は、引数（設定値）の名前と値（JSON の表記）。 -/
@@ -100,7 +100,7 @@ structure DeclaredFunction where
   name : String
   specification : String
   settings : List (String × String)
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-! ## 検証器が出す値の型 -/
 
@@ -110,37 +110,37 @@ structure SpecificationCheck where
   built : Bool
   declarationsOutsideLibrary : List String
   namesMissingFromLibrary : List String
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 型の検証の結果。verdict は、"pass"（型の対応表で、すべて対応する）か "fail"。reason は、"fail" のときの理由。 -/
 structure TypeCheck where
   verdict : String
   reason : String
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 値の範囲の検証の結果。verdict は、"pass"（仕様 S の範囲と、実験コードの範囲が同じ）か "fail"。notChecked は、見なかった仕様の条件と、その訳。 -/
 structure RangeCheck where
   verdict : String
   reason : String
   notChecked : List String
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 構成の検証の結果。violations は、違反。forwardedToJudge は、機械的に決まらず、LLM as a judge に回したもの。 -/
 structure ConfigurationCheck where
   violations : List String
   forwardedToJudge : List String
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 振る舞いの検証の結果。violations は、違反（失敗を隠す書き方、宣言した経路の外の副作用）。 -/
 structure BehaviorCheck where
   violations : List String
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- LLM の判定。verdict は、"same"（仕様 S に反していない）、"different"、"inconclusive" のどれか。 -/
 structure CodeJudgement where
   verdict : String
   reason : String
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 仕様 S 1 つと、その実験コードについての、検証器の結果。 -/
 structure CodeCheck where
@@ -152,7 +152,7 @@ structure CodeCheck where
   configurationCheck : ConfigurationCheck
   behaviorCheck : BehaviorCheck
   judgement : CodeJudgement
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- agent のログの照合の結果。unanchoredToolCallCount は、hook の値が付いていない道具の呼び出しの数。
 mismatchedAnchorCount は、hook が足した値のうち、積み上がったログと合わないものの数。rewriteCount は、ログのブランチの、書き換えと削除の数。
@@ -172,7 +172,7 @@ structure AgentLogCheck where
   searchResults : List String
   retrievalsOutsideSearch : ℕ
   userUrls : List String
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- プロンプトのひな形の照合。template と placeholder は、照合に使ったひな形と、その中の、データを入れる印。
 pairs は、照合した（データ、プロンプト）の組。mismatched は、そのうち、ひな形にデータを埋め込んだものと、プロンプトが一致しない組。 -/
@@ -181,7 +181,7 @@ structure PromptTemplateCheck where
   placeholder : String
   pairs : List (Data × Data)
   mismatched : List (Data × Data)
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 取り出しの出力の照合。responses、data、outputs は、照合したレスポンス、データ、出力（同じ番目が同じ問題）。
 fromSources は、出力のうち、空でなく、どの行も、同じ番目のレスポンスか、データの行であるもの。 -/
@@ -190,12 +190,12 @@ structure ExtractionCheck where
   data : List Data
   outputs : List Data
   fromSources : List Data
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 本番の run の評価指標の値の照合（GitHub と、agent のログ）。passedRunCount は、評価指標の値が、そのまま集計に渡された run の数。 -/
 structure RunValueCheck where
   passedRunCount : ℕ
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 状態が 200 のやりとりごとに、リクエストの messages に、chat template を当てたものを、モデルの入力のプロンプトと比べた結果。
 templateChecksum は、当てた chat template の SHA-256。thinking は、当てたときの思考の有無。 -/
@@ -204,13 +204,13 @@ structure ChatTemplateCheck where
   thinking : Bool
   responseCount : ℕ
   mismatchedPromptCount : ℕ
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- モデルの層。kind は層の種類、size は大きさ。 -/
 structure Layer where
   kind : String
   size : List ℕ
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 学習の関数の呼び出しで使われたもの。optimizer と optimizerSettings は、最適化手法の名前と設定値。loss は、損失関数。
 epochRows は、エポックごとの、入力の行の SHA-256。 -/
@@ -220,7 +220,7 @@ structure TrainingCheck where
   optimizerSettings : List (String × String)
   loss : String
   epochRows : List (List String)
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 推論の関数の呼び出しごとの、モデルの重みの SHA-256（呼び出しの前と後）と、推論のモード（"train" か "eval"）。 -/
 structure ModelState where
@@ -228,13 +228,13 @@ structure ModelState where
   before : String
   after : String
   mode : String
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- selective inference 検証器の結果。corrected は、選択を条件付けて補正しているか。 -/
 structure SelectiveCheck where
   function : String
   corrected : Bool
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 論文の照合の結果。source と mainClaim は、照合に使った、論文のファイルと、メインの主張の番号。buildCommit は、論文のビルドの run の commit。
 sourceMatchesBuildCommit は、ビルドに使った論文のファイルが、その commit のものと同じか。
@@ -257,19 +257,19 @@ structure PaperCheck where
   embeddedVerdicts : List String
   embeddedClaims : List String
   nonTrueClaims : List String
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 論文についての、LLM の判定。verdict は、"same"（スキーマの意味のとおりに書かれている）、"different"、"inconclusive" のどれか。 -/
 structure PaperJudgement where
   verdict : String
   reason : String
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 取得した文献のファイル。source は、識別子と版。checksum は、SHA-256。 -/
 structure Literature where
   source : String
   checksum : String
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 文献から読んだ記載。location は場所、content は記載、headers は表の行と列の見出し（表でなければ空）。 -/
 structure LiteratureEntry where
@@ -277,7 +277,7 @@ structure LiteratureEntry where
   location : String
   content : String
   headers : List String
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 文献についての判定。aspect は、"meaning"（引用した文が、宣言した意味を支える）、"definition"（実験コードが、文献の定義のとおりに書かれている）、
 "claim"（引用した文が、論文の主張を支える）のどれか。verdict は、"same"（そのとおり）、"different"、"inconclusive" のどれか。 -/
@@ -285,7 +285,7 @@ structure LiteratureJudgement where
   location : String
   aspect : String
   verdict : String
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 文献との照合。aspect は、"comparison"（この研究のデータ、評価器、指標と、文献がその数を出したときのもの）、"source"（取得元とチェックサム）、
 "declaration"、"code"（引用する研究の宣言、実験コードとの比較）のどれか。differingItems は、違う項目。 -/
@@ -293,7 +293,7 @@ structure LiteratureComparison where
   location : String
   aspect : String
   differingItems : List String
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-! ## 宣言する値の型 -/
 
@@ -309,14 +309,14 @@ structure Environment where
   memoryGibibytes : ℕ
   gpuNames : List String
   nodeCount : ℕ
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 並列数。 -/
 structure Parallelism where
   threadCount : ℕ
   processCount : ℕ
   gpuCount : ℕ
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- プロセスの実行中に測った、最大の値。 -/
 structure SampledUsage where
@@ -324,14 +324,14 @@ structure SampledUsage where
   peakThreadCount : ℕ
   peakProcessCount : ℕ
   peakGpuProcessCount : ℕ
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- ハードウェア・OS について宣言する値。 -/
 structure HardwareAndOs where
   environment : Environment
   memoryUsageLimitMebibytes : ℕ
   parallelism : Parallelism
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 言語、依存ライブラリ、実行の値。gitDependencies は、git から入れたライブラリの、名前、取得元、commit。 -/
 structure Code where
@@ -341,7 +341,7 @@ structure Code where
   setupCommand : List String
   command : List String
   environmentVariables : List (String × String)
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 読み込みについて宣言する値。callCount は、呼び出しの数。features と targets は、説明変数と目的変数の項目。
 answerFile は、正解のファイルの手元のパス（正解が別のファイルでなければ none）。answerReaders は、それを読んでよい関数。
@@ -354,7 +354,7 @@ structure Load where
   answerFile : Option String
   answerReaders : List String
   testDataLocation : Option String
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 推論サーバーについて宣言する値。chatTemplateChecksum は、chat template の SHA-256。thinking は、思考の有無。 -/
 structure InferenceServer where
@@ -366,20 +366,20 @@ structure InferenceServer where
   concurrentRequestCount : ℕ
   chatTemplateChecksum : String
   thinking : Bool
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- プロンプトのひな形。placeholder は、その中の、データを入れる印。 -/
 structure PromptTemplate where
   template : String
   placeholder : String
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- プロンプトの作成について宣言する値。promptWrites は、プロンプトのフォルダに書く関数と、ファイルの数。template は、ひな形（使わなければ none）。 -/
 structure PromptCreation where
   function : DeclaredFunction
   promptWrites : FolderUse
   template : Option PromptTemplate
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- LLM の呼び出しについて宣言する値（関数の側）。endpoint は、送り先。connections は、実験のプロセスが接続してよい相手。requestCount は、呼び出しの数。 -/
 structure LlmCall where
@@ -389,7 +389,7 @@ structure LlmCall where
   endpoint : String
   connections : List (String × ℕ)
   requestCount : ℕ
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- LLM の設定値。request は、リクエストの欄（messages を除く。モデルの名前、出力の上限など）。sampling は、推論サーバーの応答に載るサンプリングの設定値。
 seed と serverVersion は、シードと、推論サーバーが応答に載せる版（乱数を使わなければ、どちらも none）。 -/
@@ -398,7 +398,7 @@ structure LlmSettings where
   sampling : List String
   seed : Option ℕ
   serverVersion : Option String
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 取り出しについて宣言する値。outputCount は、出力の数（取り出せなかったものも含む）。 -/
 structure Extract where
@@ -406,7 +406,7 @@ structure Extract where
   responseReads : FolderUse
   outputWrites : FolderUse
   outputCount : ℕ
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 評価指標の計算について宣言する値。failedValue は、評価指標を計算できなかった出力に与える値。
 output と flagOutput は、artifact の出力のうち、評価指標の値と、計算できたかどうかの並びの名前。outputFile と outputWriters は、実験の出力のファイルと、それに書いてよい関数。 -/
@@ -417,7 +417,7 @@ structure Evaluate where
   flagOutput : String
   outputFile : String
   outputWriters : List String
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 集計について宣言する値。compute は、集計の方法（入力の値から、集計値を計算する式）。tolerance は、浮動小数点の丸めの差として許す幅。
 runCount は、本番の run の数。output は、artifact の出力のうち、集計値の名前。 -/
@@ -429,6 +429,7 @@ structure Aggregate where
   output : String
   outputFile : String
   outputWriters : List String
+  deriving Inhabited
 
 /-- 前処理について宣言する値。callCount は、呼び出しの数。seed と generator は、シードと乱数生成器の名前（乱数を使わなければ none）。 -/
 structure Preprocess where
@@ -436,7 +437,7 @@ structure Preprocess where
   callCount : ℕ
   seed : Option ℕ
   generator : Option String
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 分割について宣言する値。trainCount と testCount は、宣言した割合から決まる、訓練データとテストデータの件数。
 testDataLocation は、テストデータを含むファイルの URL またはパス（agent に閲覧させない場所）。 -/
@@ -448,7 +449,7 @@ structure Split where
   testDataLocation : String
   seed : Option ℕ
   generator : Option String
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 初期化について宣言する値。layers は、モデルの構造（層の種類と大きさ）。 -/
 structure Initialize where
@@ -456,7 +457,7 @@ structure Initialize where
   layers : List Layer
   seed : Option ℕ
   generator : Option String
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 学習について宣言する値（関数の側）。optimizer と optimizerSettings は、最適化手法の名前と設定値。loss は、損失関数。 -/
 structure Training where
@@ -466,7 +467,7 @@ structure Training where
   loss : String
   seed : Option ℕ
   generator : Option String
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 学習の設定値。settings は、引数（設定値）。epochs は、エポック数。
 ranges は、設定値をその場で生成する探索の、設定値の名前と範囲（下限、上限）。探索でなければ none。 -/
@@ -474,7 +475,7 @@ structure TrainingSettings where
   settings : List (String × String)
   epochs : ℕ
   ranges : Option (List (String × ℚ × ℚ))
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- モデル選択について宣言する値。trialFunction は、試行の関数。trialCount は、試行の回数。maximize は、選択の基準の指標が大きいほどよいか。
 選択の基準の指標の名前は、function の設定値に置く。 -/
@@ -483,7 +484,7 @@ structure Selection where
   trialFunction : String
   trialCount : ℕ
   maximize : Bool
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 保存と読み込みについて宣言する値。path は、保存先のパス。epoch は、保存する時点（エポック数）。 -/
 structure SaveLoad where
@@ -491,7 +492,7 @@ structure SaveLoad where
   load : DeclaredFunction
   path : String
   epoch : ℕ
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 推論について宣言する値。mode は、推論のモード（"train" か "eval"）。targets は、目的変数の項目。 -/
 structure Inference where
@@ -500,36 +501,36 @@ structure Inference where
   targets : List String
   seed : Option ℕ
   generator : Option String
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 統計的評価について宣言する値。candidateCount は、検定の前に選んだ候補の数（選んでいなければ none）。 -/
 structure StatisticalEvaluation where
   function : DeclaredFunction
   candidateCount : Option ℕ
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- スキーマ。commit は、検証の結果を置いた commit。 -/
 structure Schema where
   commit : String
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 論文。source は、論文のファイル。mainClaim は、メインの主張の番号。 -/
 structure Paper where
   source : String
   mainClaim : String
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 使う文献。source は、識別子と版。checksum は、ファイルの SHA-256。givenByUser は、利用者が渡した文献か。 -/
 structure DeclaredLiterature where
   source : String
   checksum : String
   givenByUser : Bool
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 記載の種類。 -/
 inductive EntryKind where
   | table | sentence | formula | figure
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 参照する記載。location は、場所（表の行と列、本文の文、数式、図）。content は、記載（値、引用する文、定義）。
 meaning は、記載の意味（対象、指標、条件。表なら、行と列の見出し）。 -/
@@ -538,19 +539,19 @@ structure Entry where
   kind : EntryKind
   content : String
   meaning : List String
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 文献の用途。 -/
 inductive Purpose where
   | comparison | definition | source | setting | claim | difference
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 用途。value は、設定値の出典のときの、宣言した設定値（ほかは空）。differences は、引用する研究との違いを言うときの、違いの項目（ほかは空）。 -/
 structure Use where
   purpose : Purpose
   value : String
   differences : List String
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 推論サーバーについて観測した値。 -/
 structure ServerRecord where
@@ -564,7 +565,7 @@ structure ServerRecord where
   loadedModelChecksum : String
   processedRequestCount : ℕ
   chatTemplateCheck : ChatTemplateCheck
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-- 中継が記録した、LLM の API との 1 回のやりとり。function は、そのリクエストを送った実験コードの関数。upstream は、送り先。
 settings は、リクエストの欄（messages を除く）の名前と値。prompt は、リクエストのプロンプトの文の SHA-256。status は、HTTP の状態。
@@ -586,7 +587,7 @@ structure Exchange where
   truncated : Bool
   cachedTokenCount : ℕ
   answerLineCount : ℕ
-  deriving DecidableEq
+  deriving DecidableEq, Inhabited
 
 /-! ## Lean に渡された記録 -/
 
