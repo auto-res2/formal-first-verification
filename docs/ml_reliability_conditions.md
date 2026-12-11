@@ -6,6 +6,7 @@ ML 研究でよく取る工程について、宣言するものと、検証す�
 - 小分類ごとに、工程を表す文を、「検証するもの」がすべて真であること、と定義する。文の変数は、工程の入力（データセット X など）、宣言するもの（関数 F など）、出力（データセット Y など）を表す。「宣言と一致する」は、宣言するものの変数の値と一致すること
 - Lean では、小分類ごとに、まず信頼性条件の定義（R。表の 1 行に 1 つ）を表と同じ順に並べ、その後に定義を置く。R の説明の文は、表の「条件名（検証器）：検証するもの」
 - 定義は、ほかの工程を見ない。工程どうしのつながりは、ターゲット主張の中で、前の工程の出力の変数を、次の工程の入力の変数に渡して表す（例: 読み込みの Y を、プロンプトの作成の D に渡す）。工程の順番も、この渡し方で決まる
+- 宣言した関数と出力の名前は 1 つの工程でだけ使う
 - 「検証するもの」の読み方
   - 検証器が「公理」の行が、いちばん下にある
   - 「Lean に渡された〜」の行は、Lean に渡された記録についての命題で、Lean が決める
@@ -593,7 +594,7 @@ Lean: `AgentDidNotView record B`（B は、場所と、行ごとのハッシュ�
 | 〃 | Lean に渡されたレスポンスの書き込みの関数とファイルの数は、宣言と一致する | Lean | `CallsLlm.responseWritesMatch` |
 | 〃 | Lean に渡されたリクエストの送り先と設定（モデルの名前、出力の上限）は、すべてのリクエストで、宣言と一致する | Lean | `CallsLlm.requestsMatch` |
 | 〃 | Lean に渡されたプロンプトの読み込みの関数とファイルの数は、宣言と一致する | Lean | `CallsLlm.promptReadsMatch` |
-| 入力と出力の条件 | Lean に渡されたリクエストのプロンプトは、プロンプト P と一致する | Lean | `CallsLlm.requestPromptsMatch` |
+| 入力と出力の条件 | 関数 F のリクエストのプロンプトはすべてプロンプト P と一致する（並びは問わない） | Lean | `CallsLlm.requestPromptsMatch` |
 | 〃 | Lean に渡された、関数 F が書き込んだレスポンスは、中継が記録したレスポンスと一致する | Lean | `CallsLlm.writtenResponsesMatchRelay` |
 | 〃 | Lean に渡された、関数 F が書き込んだレスポンスは、レスポンス A と一致する | Lean | `CallsLlm.callsMap` |
 | 宣言一致の条件 | Lean に渡されたレスポンスのモデルの名前は、宣言と一致する | Lean | `CallsLlm.modelMatches` |
@@ -634,7 +635,7 @@ Lean: `AgentDidNotView record B`（B は、場所と、行ごとのハッシュ�
 | 〃 | Lean に渡された出力の書き込みの関数とファイルの数は、宣言と一致する | Lean | `ExtractsOutputs.outputWritesMatch` |
 | 〃 | Lean に渡されたレスポンスの読み込みの関数とファイルの数は、宣言と一致する | Lean | `ExtractsOutputs.responseReadsMatch` |
 | 入力と出力の条件 | Lean に渡された記録で、関数 F が読んだレスポンスはレスポンス A、書き込んだ出力は出力 O と一致する | Lean | `ExtractsOutputs.callsMap` |
-| 〃 | Lean に渡された取り出しの出力は、空（取り出せなかったもの）か、関数 F に渡されたもの（引数、読んだファイル）の文だけから成る | Lean | `ExtractsOutputs.fromInputs` |
+| 〃 | 関数 F の取り出しの出力はすべて O であり、どれも空か F に渡されたものの文だけから成る | Lean | `ExtractsOutputs.fromInputs` |
 | チェリーピックの条件 | Lean に渡された取り出しの出力の数は、取り出せなかったものも含めて、宣言した数と一致する | Lean | `ExtractsOutputs.outputCountMatches` |
 
 ## 評価
@@ -654,7 +655,7 @@ Lean: `AgentDidNotView record B`（B は、場所と、行ごとのハッシュ�
 |---|---|---|---|
 | 共通の補題 | 共通の補題（L01）が成り立つ | （L01 の各行） | `L01` |
 | artifact への記録条件 | 実験のプロセスの評価指標の値（関数の名前、引数（設定値）、渡された予測値、渡された目的変数、返した値、読み書きした関数、読み書きしたファイル）は、OS レベルで観測され、artifact に記録される | 公理（AIRAS の仕組み） | `ComputesMetric.recorded` |
-| 〃 | 評価指標の関数が返した値は、そのまま artifact に出力されている | GitHub | `ComputesMetric.valuesOutput` |
+| 〃 | artifact の宣言した出力の名前の値は評価指標の関数が返した値 V だけである（並びも同じ） | GitHub | `ComputesMetric.valuesOutput` |
 | artifact からの読み取り条件 | 取得した artifact の digest は、GitHub が記録した digest と一致する | GitHub | `DigestMatches` |
 | 〃 | AIRAS のパーサーは、artifact の決められた場所から、記録された値を読む | 公理（AIRAS の仕組み） | `ComputesMetric.parsed` |
 | 〃 | AIRAS のパーサーが読んだ値は、機械的に Lean の値のファイルに書き出され、Lean に渡される | 公理（AIRAS の仕組み） | `ComputesMetric.converted` |
@@ -670,7 +671,7 @@ Lean: `AgentDidNotView record B`（B は、場所と、行ごとのハッシュ�
 | 〃 | Lean に渡された関数の名前と引数（設定値）は、宣言と一致する | Lean | `ComputesMetric.functionMatches` |
 | 入力と出力の条件 | Lean に渡された記録に、関数 F の呼び出しで、入力が予測値 Ŷ と正解 Y、戻り値が値 V のものがある | Lean | `ComputesMetric.callsMap` |
 | 〃 | 予測値 Ŷ と正解 Y の行は、対応している | Lean | `ComputesMetric.rowsAligned` |
-| チェリーピックの条件 | Lean に渡された、評価指標を計算できなかった出力の評価指標の値は、宣言した値と一致する | Lean | `ComputesMetric.failedValueMatches` |
+| チェリーピックの条件 | artifact の失敗の印の並びは値 V と 1 つずつ対応し、計算できなかった出力の値は宣言した値と一致する | Lean | `ComputesMetric.failedValueMatches` |
 | 〃 | 予測値 Ŷ のうち、空のものの数は、Lean に渡された、評価指標を計算できなかった出力の数以下である | Lean | `ComputesMetric.emptyPredictionsFailed` |
 | artifact への記録条件 | Lean に渡された実験の出力の書き込みの関数は、宣言と一致する | Lean | `ComputesMetric.outputWritersMatch` |
 
@@ -688,7 +689,7 @@ Lean: `AgentDidNotView record B`（B は、場所と、行ごとのハッシュ�
 |---|---|---|---|
 | 共通の補題 | 共通の補題（L01）が成り立つ | （L01 の各行） | `L01` |
 | artifact への記録条件 | 実験のプロセスの集計の値（関数の名前、引数（設定値）、渡された値、返した値、読み書きした関数、読み書きしたファイル）は、OS レベルで観測され、artifact に記録される | 公理（AIRAS の仕組み） | `Aggregates.recorded` |
-| 〃 | 集計の関数が返した値は、そのまま artifact に出力されている | GitHub | `Aggregates.valueOutput` |
+| 〃 | artifact の宣言した出力の名前の値は集計の関数が返した値 G だけである | GitHub | `Aggregates.valueOutput` |
 | artifact からの読み取り条件 | 取得した artifact の digest は、GitHub が記録した digest と一致する | GitHub | `DigestMatches` |
 | 〃 | AIRAS のパーサーは、artifact の決められた場所から、記録された値を読む | 公理（AIRAS の仕組み） | `Aggregates.parsed` |
 | 〃 | AIRAS のパーサーが読んだ値は、機械的に Lean の値のファイルに書き出され、Lean に渡される | 公理（AIRAS の仕組み） | `Aggregates.converted` |

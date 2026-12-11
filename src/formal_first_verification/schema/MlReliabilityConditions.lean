@@ -1440,7 +1440,7 @@ abbrev requestsMatch (record : Record) (F : DeclaredLlmCall) (θ : DeclaredLlmSe
 /-- コードの条件（Lean）：Lean に渡されたプロンプトの読み込みの関数とファイルの数は、宣言と一致する。 -/
 abbrev promptReadsMatch (record : Record) (F : DeclaredLlmCall) : Prop :=
   record.operationsOn "read" F.promptReads.folder = F.promptReads.functions
-/-- 入力と出力の条件（Lean）：Lean に渡されたリクエストのプロンプトは、プロンプト P と一致する。 -/
+/-- 入力と出力の条件（Lean）：関数 F のリクエストのプロンプトはすべてプロンプト P と一致する（並びは問わない）。 -/
 abbrev requestPromptsMatch (record : Record) (P : List ObservedValue) (F : DeclaredLlmCall) : Prop :=
   ((record.exchangesOf F.function.name).map (fun e => some e.prompt)).Perm (P.map (·.checksum))
 /-- 入力と出力の条件（Lean）：Lean に渡された、関数 F が書き込んだレスポンスは、中継が記録したレスポンスと一致する。 -/
@@ -1510,7 +1510,7 @@ abbrev responseReadsMatch (record : Record) (F : DeclaredExtract) : Prop :=
 /-- 入力と出力の条件（Lean）：Lean に渡された記録で、関数 F が読んだレスポンスはレスポンス A、書き込んだ出力は出力 O と一致する。 -/
 abbrev callsMap (record : Record) (A : List ObservedValue) (F : DeclaredExtract) (O : List ObservedValue) : Prop :=
   CallsMap record F.function.name Call.inputs Call.writes A O
-/-- 入力と出力の条件（Lean）：Lean に渡された取り出しの出力は、空（取り出せなかったもの）か、関数 F に渡されたもの（引数、読んだファイル）の文だけから成る。 -/
+/-- 入力と出力の条件（Lean）：関数 F の取り出しの出力はすべて O であり、どれも空か F に渡されたものの文だけから成る。 -/
 abbrev fromInputs (record : Record) (F : DeclaredExtract) (O : List ObservedValue) : Prop :=
   ∃ k ∈ record.extractionChecks, k.function = F.function.name ∧ k.outputs = O ∧ ∀ o ∈ O, o.isEmpty = true ∨ o ∈ k.fromInputs
 /-- チェリーピックの条件（Lean）：Lean に渡された取り出しの出力の数は、取り出せなかったものも含めて、宣言した数と一致する。 -/
@@ -1536,7 +1536,7 @@ abbrev ExtractsOutputs (record : Record) (A : List ObservedValue) (F : DeclaredE
 namespace ComputesMetric
 /-- artifact への記録条件（公理）：実験のプロセスの評価指標の値（関数の名前、引数（設定値）、渡された予測値、渡された目的変数、返した値、読み書きした関数、読み書きしたファイル）は、OS レベルで観測され、artifact に記録される。 -/
 opaque recorded (artifact : Artifact) : Prop
-/-- artifact への記録条件（GitHub）：評価指標の関数が返した値は、そのまま artifact に出力されている。 -/
+/-- artifact への記録条件（GitHub）：artifact の宣言した出力の名前の値は評価指標の関数が返した値 V だけである（並びも同じ）。 -/
 abbrev valuesOutput (record : Record) (F : DeclaredEvaluate) (V : List ObservedValue) : Prop :=
   List.lookup F.output record.outputs = some (V.filterMap (·.number))
 /-- artifact からの読み取り条件（公理）：AIRAS のパーサーは、artifact の決められた場所から、記録された値を読む。 -/
@@ -1557,7 +1557,7 @@ abbrev callsMap (record : Record) (Yhat Y : List ObservedValue) (F : DeclaredEva
 /-- 入力と出力の条件（Lean）：予測値 Ŷ と正解 Y の行は、対応している。 -/
 abbrev rowsAligned (record : Record) (Yhat Y : List ObservedValue) (F : DeclaredEvaluate) : Prop :=
   Yhat.length = Y.length ∧ ∀ p ∈ Yhat.zip Y, ∃ c ∈ record.callsOf F.function.name, p.1 ∈ c.inputs ∧ p.2 ∈ c.inputs
-/-- チェリーピックの条件（Lean）：Lean に渡された、評価指標を計算できなかった出力の評価指標の値は、宣言した値と一致する。 -/
+/-- チェリーピックの条件（Lean）：artifact の失敗の印の並びは値 V と 1 つずつ対応し、計算できなかった出力の値は宣言した値と一致する。 -/
 abbrev failedValueMatches (record : Record) (F : DeclaredEvaluate) (V : List ObservedValue) : Prop :=
   (List.lookup F.flagOutput record.outputFlags).isSome
   ∧ ∀ flags ∈ (List.lookup F.flagOutput record.outputFlags).toList,
@@ -1590,7 +1590,7 @@ abbrev ComputesMetric (record : Record) (Yhat Y : List ObservedValue) (F : Decla
 namespace Aggregates
 /-- artifact への記録条件（公理）：実験のプロセスの集計の値（関数の名前、引数（設定値）、渡された値、返した値、読み書きした関数、読み書きしたファイル）は、OS レベルで観測され、artifact に記録される。 -/
 opaque recorded (artifact : Artifact) : Prop
-/-- artifact への記録条件（GitHub）：集計の関数が返した値は、そのまま artifact に出力されている。 -/
+/-- artifact への記録条件（GitHub）：artifact の宣言した出力の名前の値は集計の関数が返した値 G だけである。 -/
 abbrev valueOutput (record : Record) (F : DeclaredAggregate) (G : ObservedValue) : Prop := List.lookup F.output record.outputs = some G.number.toList
 /-- artifact からの読み取り条件（公理）：AIRAS のパーサーは、artifact の決められた場所から、記録された値を読む。 -/
 abbrev parsed (record : Record) : Prop :=
