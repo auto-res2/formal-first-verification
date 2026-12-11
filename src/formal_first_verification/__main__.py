@@ -9,7 +9,7 @@
                                                            宣言した主張ごとのターゲット主張を作り直し、ターゲット主張を、スキーマの判定（C の定理）を引いて、
                                                            命題、文の条件の 2 段で Lean に判定させ、結果をターゲット主張のファイルに書く
   python -m formal_first_verification target_paper <論文のファイル> <開発用の版のファイル>
-                                                           論文に出すターゲット主張（真のものと、検証不能のもの）から、論文と、開発用の版（証明のツリー付き）を書く
+                                                           文の条件を満たすターゲット主張（真、偽、判定の決まらないもの）から、論文と、開発用の版（番号と色付き）を書く
   python -m formal_first_verification verify_target_paper <本番の検証の run のあるリポジトリ>
                                                            ターゲット主張の論文のビルドの run を、その commit のファイルと照らし、論文全体の条件を Lean で判定する
   python -m formal_first_verification paper_values <論文のファイル> <書き出すファイル>

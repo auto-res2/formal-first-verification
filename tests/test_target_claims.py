@@ -204,8 +204,7 @@ def condition(written=(), proposition=(), fidelity="same", count=1):
             "fidelity": fidelity}
 
 
-def test_the_paper_has_true_false_and_undetermined_sentences_and_the_review_view_links_them_to_their_trees():
-    record = judged_schema()
+def test_the_paper_has_true_false_and_undetermined_sentences_and_the_review_view_numbers_and_colors_them():
     true, false, same = ({"status": "verified", "verdict": "真", "axioms": []}, {"status": "verified", "verdict": "偽", "axioms": []},
                          {"verdict": "same", "reason": ""})
     unverified = {"status": "unverified", "reason": "値が取れない: log（ブランチが無い）"}
@@ -224,20 +223,15 @@ def test_the_paper_has_true_false_and_undetermined_sentences_and_the_review_view
                    "result": false, "sentence_check": same, "sentence_condition": condition(["4"], ["4"])},
                   {"id": "T6", "premises": ["C1"], "explanation": "", "content_result": true, "result": true},
                   {"id": "T7", "premises": ["C1"], "content_result": true, "result": true}]}
-    main, review = target_claims.paper_sources(record, stored)
+    main, review = target_claims.paper_sources(stored)
     # 論文: 文の条件を満たす文は、判定によらず出す。色も、判定も書かない
     assert "\\section{設定}\n数は 3 個である。\nログは確かめられない。\n\\section{結果}\n数は 4 個ではなかった。\n\n\\end{document}" in main
     assert "\\jtitle{題}" in main and "\\input{values}" in main and "color" not in main
-    # 開発用の版: どの文も、番号からツリーへ。判定の決まらない文は赤、偽の文は青で、判定付き
-    assert "数は 3 個である。\\textsuperscript{\\hyperlink{tree-T1}{1}}" in review
-    assert "\\textcolor{unbackedsentence}{ログは確かめられない。\\textsuperscript{\\hyperlink{tree-T3}{2}}（T3。値が取れない: log（ブランチが無い））}" in review
-    assert "\\textcolor{falsesentence}{数は 4 個ではなかった。\\textsuperscript{\\hyperlink{tree-T5}{3}}（T5。偽）}" in review
-    assert "T3 値が取れない: 頼る主張の判定が決まらない" in review and "T5 偽: 内容の式 \\texttt{check.count = 4}" in review
-    tree = review[review.index("\\hypertarget{tree-T1}"):review.index("\\hypertarget{tree-T3}")]
-    assert tree.index("内容の式 \\texttt{check.count = 3}") < tree.index(
-        "文の条件: 埋め込み以外の数 3（内容の式に出る数だけ）、埋め込み なし（命題の C の値だけ）、文の数 1、文の照合 same") < tree.index(
-        "C1 真: 数える工程。") < tree.index("R1 真: 数えた数は")
-    assert "\\hangindent=3.0em\\hspace*{1.5em}C1 真" in tree
+    # 開発用の版: どの文にも番号。判定の決まらない文は赤、偽の文は青で、判定付き。証明のツリーは置かない
+    assert "数は 3 個である。\\textsuperscript{1}" in review
+    assert "\\textcolor{unbackedsentence}{ログは確かめられない。\\textsuperscript{2}（T3。値が取れない: log（ブランチが無い））}" in review
+    assert "\\textcolor{falsesentence}{数は 4 個ではなかった。\\textsuperscript{3}（T5。偽）}" in review
+    assert "hyperlink" not in review and "ツリー" not in review
     excluded = review[review.index("論文に出さなかった"):]
     assert "T2: 文の条件が通らない。埋め込み以外の数: 3。命題の C の値でない埋め込み: なし。文の数: 1。文の照合: different（増えたとは言っていない）" in excluded
     assert "T4: 文の条件が通らない。埋め込み以外の数: 5。命題の C の値でない埋め込み: なし。文の数: 1。文の照合: same" in excluded
@@ -272,13 +266,12 @@ def test_the_history_gives_every_target_claim_that_was_judged_and_every_one_whos
     assert target_claims.judged_history("HEAD") == ({"T1", "T2", "T3"}, {"T1"})
 
 
-def test_the_abstract_repeats_sentences_with_one_tree_and_the_references_follow_the_body():
-    record = judged_schema()
+def test_the_abstract_repeats_sentences_and_the_references_follow_the_body():
     true, same = {"status": "verified", "verdict": "真", "axioms": []}, {"verdict": "same", "reason": ""}
     stored = {"paper": {"title": "題", "abstract": ["T1"], "sections": [{"heading": "設定", "targets": ["T1"]}], "references": ["文献 A"]},
               "target_claims": [{"id": "T1", "premises": ["C1"], "content_proposition": "check.count = 3", "sentence": "数は 3 個である。",
                                  "content_result": true, "result": true, "sentence_check": same, "sentence_condition": condition(["3"], ["3"])}]}
-    main, review = target_claims.paper_sources(record, stored)
+    main, review = target_claims.paper_sources(stored)
     assert ("\\begin{document}\n\\begin{abstract}\n数は 3 個である。\n\\end{abstract}\n\\maketitle\n\n\\section{設定}\n数は 3 個である。\n\n"
             "\\begin{thebibliography}{9}\n\\bibitem{r1} 文献 A\n\\end{thebibliography}") in main
-    assert "\\hyperlink{tree-T1}{1}" in review and "\\hyperlink{tree-T1}{2}" in review and review.count("\\hypertarget{tree-T1}") == 1
+    assert "数は 3 個である。\\textsuperscript{1}" in review and "数は 3 個である。\\textsuperscript{2}" in review

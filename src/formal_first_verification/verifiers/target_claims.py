@@ -321,44 +321,23 @@ def _excluded_because(target: dict) -> str:
     return f"文の条件が通らない。{conditions}"
 
 
-def _tree(claims: dict, target: dict) -> list[str]:
-    """ターゲット主張の、証明のツリー。根は内容の式と文の条件、その下に、頼る主張を、前提をたどって並べる。行ごとに、判定と、説明の 1 行目。
-    偽のものは、どの C が偽かが、判定の並びで分かる。"""
-    def line(depth: int, tex: str) -> str:
-        return f"\\par\\noindent\\hangindent={(depth + 1) * 1.5}em\\hspace*{{{depth * 1.5}em}}{tex}"
-
-    def walk(name: str, depth: int) -> list[str]:
-        claim = claims[name]
-        return ([line(depth, f"{name} {_tex(_word(claim['result']))}: {_tex(claim['explanation'].split(chr(10))[0])}")]
-                + [row for premise in claim.get("premises", []) for row in walk(premise, depth + 1)])
-
-    content, check, condition = target.get("content_proposition"), target["sentence_check"], target["sentence_condition"]
-    root = f"内容の式 \\texttt{{{_tex(content).replace('/', '/' + chr(92) + 'allowbreak{}')}}}" if content else {
-        "true": "頼る主張が成り立つ", "false": "頼る主張が成り立たない"}.get(paper.kind(target["content_result"]), "頼る主張の判定が決まらない")
-    numbers, embedded = "、".join(condition["writtenNumbers"]) or "なし", "、".join(condition["embeddedValues"]) or "なし"
-    return ([line(0, f"{target['id']} {_tex(_word(target['result']))}: {root}"),
-             line(1, _tex(f"文の条件: 埋め込み以外の数 {numbers}（内容の式に出る数だけ）、埋め込み {embedded}（命題の C の値だけ）、"
-                          f"文の数 {condition['sentenceCount']}、文の照合 {check['verdict']}"))]
-            + [row for premise in target["premises"] for row in walk(premise, 1)])
-
-
 def _outline(stored: dict) -> list[str]:
     """論文の並びの、ターゲット主張の番号。要旨、節の順。"""
     return stored["paper"].get("abstract", []) + [identifier for section in stored["paper"]["sections"] for identifier in section["targets"]]
 
 
-def paper_sources(record: dict, stored: dict) -> tuple[str, str]:
+def paper_sources(stored: dict) -> tuple[str, str]:
     """論文と、開発用の版の、LaTeX。論文には、論文に出すターゲット主張の文を、並びの順に置く。
 
     要旨（abstract）の並びがあれば、要旨にも、同じ形で文を置く。参考文献（references）は、並びの順に置く（LaTeX。値は埋め込み）。
-    開発用の版では、文の終わりに番号を付け、番号から証明のツリー（付録）に飛ぶ。判定の決まらない文は暗い赤、偽の文は暗い青にして、判定を付ける。
+    開発用の版では、文の終わりに番号を付ける。判定の決まらない文は暗い赤、偽の文は暗い青にして、判定を付ける。
     論文に出さなかったターゲット主張は、付録の最後に、理由と並べる。"""
-    targets, claims = {target["id"]: target for target in stored["target_claims"]}, {claim["id"]: claim for claim in record["claims"]}
+    targets = {target["id"]: target for target in stored["target_claims"]}
     head = ["\\documentclass[twocolumn]{jarticle}", "\\usepackage{jsaiac}", "\\usepackage[dvipdfmx,hidelinks]{hyperref}", "\\input{values}",
             f"\\title{{\\jtitle{{{_tex(stored['paper']['title'])}}}}}", "\\author{}", "\\affiliate{}"]
     review_head = head[:3] + ["\\usepackage[dvipdfmx]{color}", "\\definecolor{unbackedsentence}{rgb}{0.54,0.01,0.01}",
                               "\\definecolor{falsesentence}{rgb}{0.0,0.2,0.6}"] + head[3:]
-    trees, number = [], 0
+    number = 0
 
     def sentences(identifiers: list[str]) -> tuple[list[str], list[str]]:
         nonlocal number
@@ -367,7 +346,7 @@ def paper_sources(record: dict, stored: dict) -> tuple[str, str]:
             number += 1
             target = targets[identifier]
             main_part.append(target["sentence"])
-            marked = f"{target['sentence']}\\textsuperscript{{\\hyperlink{{tree-{identifier}}}{{{number}}}}}"
+            marked = f"{target['sentence']}\\textsuperscript{{{number}}}"
             first = target["content_result"]
             if paper.kind(first) == "true":
                 review_part.append(marked)
@@ -375,9 +354,6 @@ def paper_sources(record: dict, stored: dict) -> tuple[str, str]:
                 color = "falsesentence" if paper.kind(first) == "false" else "unbackedsentence"
                 reason = f": {first['reason'].removeprefix('値が取れない: ')}" if first.get("reason") else ""
                 review_part.append(f"\\textcolor{{{color}}}{{{marked}（{identifier}。{_tex(_word(first) + reason)}）}}")
-            # 要旨と本文の両方に出る文は、ツリーを 1 つだけ置く
-            if f"\\hypertarget{{tree-{identifier}}}{{}}" not in "".join(trees):
-                trees.extend([f"\\hypertarget{{tree-{identifier}}}{{}}\\subsection*{{文 {number}（{identifier}）}}"] + _tree(claims, target))
         return main_part, review_part
 
     abstract = sentences(stored["paper"].get("abstract", []))
@@ -397,15 +373,14 @@ def paper_sources(record: dict, stored: dict) -> tuple[str, str]:
         preamble + ["\\begin{document}"] + (["\\begin{abstract}"] + summary + ["\\end{abstract}"] if summary else [])
         + ["\\maketitle", ""] + body + ["", "\\end{document}", ""])
     appendix = ["", "\\clearpage", "\\onecolumn", "{\\footnotesize"]
-    appendix += ["\\section*{証明のツリー}"] + trees if trees else []
     appendix += ["\\section*{論文に出さなかったターゲット主張}"] + [
         f"\\par\\noindent {target['id']}: {_tex(_excluded_because(target) if target['id'] in outline else '論文の並びに無い')}" for target in excluded] if excluded else []
     return document(head, abstract[0], main + bibliography), document(review_head, abstract[1], review + bibliography + appendix + ["\\par}"])
 
 
 def write_paper(main_path: str, review_path: str) -> None:
-    """命令 target_paper。ターゲット主張のファイルと、スキーマから、論文と、開発用の版の LaTeX を書く。"""
-    main, review = paper_sources(json.loads(SCHEMA.read_text(encoding="utf-8")), json.loads(TARGET_CLAIMS.read_text(encoding="utf-8")))
+    """命令 target_paper。ターゲット主張のファイルから、論文と、開発用の版の LaTeX を書く。"""
+    main, review = paper_sources(json.loads(TARGET_CLAIMS.read_text(encoding="utf-8")))
     Path(main_path).write_text(main, encoding="utf-8")
     Path(review_path).write_text(review, encoding="utf-8")
 
@@ -480,7 +455,7 @@ def paper_check(repository: str, verification_repository: str) -> dict:
     texts = {"embeddedValues": [(name, built_parts[name][0]) for name in names], "schemaValues": [(name, expected[name][0]) for name in names],
              "links": [(name, built_parts[name][1]) for name in names], "sourceLines": [(name, expected[name][1]) for name in names]}
     return {"buildRun": build["id"], "buildCommit": commit, "verificationRun": verification["id"],
-            "sourceMatchesBuildCommit": built == paper_sources(record, stored)[0],
+            "sourceMatchesBuildCommit": built == paper_sources(stored)[0],
             "schemaMatchesVerificationOutput": schema_text == paper._verification_output(verification_repository, "full"),
             "targetClaimsMatchVerificationOutput": stored_text == verified_text,
             **texts, "embeddedValueChecksums": paper._checksums(texts["embeddedValues"]), "schemaValueChecksums": paper._checksums(texts["schemaValues"]),
